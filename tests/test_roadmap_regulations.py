@@ -82,6 +82,9 @@ def test_created_regulation_is_returned_with_roadmap_fields():
     assert match["dueDate"] == "2027-06-30"
     assert match["addToRoadmapDashboard"] is True
     assert match["businessUnitIds"] == ["BU1"]
+    # v0.13.0: every record carries the three lists, never the old texts
+    assert match["regions"] == [] and match["states"] == [] and match["countries"] == []
+    assert "region" not in match and "country" not in match
 
 
 def test_user_role_views_regulations_outside_own_business_unit():

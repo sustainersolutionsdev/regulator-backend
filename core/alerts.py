@@ -9,7 +9,7 @@ FR-3.2  (T026) Email every user of the tenant when an existing regulation is
         updated.
 DL-9    (Addendum A v1.7, Srinivas Oct 19 2026):
         - an "updated" email only when Admin/SME change the MAIN DETAILS
-          (title, abbreviated title, due date, domain, country, region,
+          (title, abbreviated title, due date, domain, countries, regions, states,
           Business Units, notes) - never for status, explanations or
           documents; switching "Add to Roadmap and Dashboard" from No to
           Yes sends the "New regulation" email, since that is when people
@@ -55,6 +55,8 @@ from typing import Callable, Optional
 from urllib.parse import quote
 
 import requests
+
+from core.locations import GETTERS as LOCATION_GETTERS, USA, joined, locations_of
 
 logger = logging.getLogger(__name__)
 
@@ -260,11 +262,16 @@ def render_alert(
     units = list(reg.get("businessUnitIds") or [])
     unit_names = [f"{bu_labels[bu]} ({bu})" if bu_labels.get(bu) else bu for bu in units]
     docs = visible_document_count(reg)
+    places = locations_of(reg)  # v0.13.0: lists
     fields = [
         ("Due date", due, False),
         ("Domain", reg.get("domain") or "Not specified", False),
-        ("Country", reg.get("country") or "Not specified", False),
-        ("Region", reg.get("region") or "Not specified", False),
+        ("Country", joined(places["countries"]), False),
+        ("Region", joined(places["regions"]), False),
+    ]
+    if places["states"] or USA in places["countries"]:
+        fields.append(("State", joined(places["states"]), False))
+    fields += [
         ("Business units", ", ".join(unit_names) or "Not specified", False),
         ("Documents", f"{docs} attached" if docs else "None", False),
         ("Notes", reg.get("notes") or "None", False),
@@ -476,8 +483,9 @@ MAIN_DETAIL_FIELDS = (
     ("abbreviatedTitle", "Abbreviated title"),
     ("dueDate", "Due date"),
     ("domain", "Domain"),
-    ("country", "Country"),
-    ("region", "Region"),
+    ("countries", "Country"),
+    ("regions", "Region"),
+    ("states", "State"),
     ("businessUnitIds", "Business units"),
     ("notes", "Notes"),
 )
@@ -509,10 +517,14 @@ def plan_update_alert(before: dict, update: dict) -> tuple:
         return None, []
     if not was_on:
         return "added", []
+    def was(field):
+        # v0.13.0: a record not yet migrated is compared by its converted lists
+        return LOCATION_GETTERS[field](before) if field in LOCATION_GETTERS else before.get(field)
+
     changes = [
-        [field, before.get(field), update[field]]
+        [field, was(field), update[field]]
         for field, _ in MAIN_DETAIL_FIELDS
-        if field in update and _comparable(update[field]) != _comparable(before.get(field))
+        if field in update and _comparable(update[field]) != _comparable(was(field))
     ]
     return ("updated", changes) if changes else (None, [])
 
@@ -523,10 +535,30 @@ def format_change_value(field: str, value, bu_labels: dict) -> str:
     if field == "businessUnitIds":
         units = [f"{bu_labels[bu]} ({bu})" if bu_labels.get(bu) else str(bu) for bu in (value or [])]
         return ", ".join(units) or "Not specified"
+    if field in LOCATION_GETTERS:
+        return joined([_one_line(v) for v in (value if isinstance(value, list) else [value]) if _one_line(v)])
     text = _one_line(value)
     if not text:
         return "Not specified"
     return text if len(text) <= CHANGE_TEXT_MAX else text[: CHANGE_TEXT_MAX - 1] + "…"
+
+
+def list_change_note(field: str, before, after) -> str:
+    """
+    v0.13.0: for Country / Region / State, what was added and removed, so a
+    change in a list reads at a glance: " (added Asia; removed Africa)".
+    Empty for other fields, or when only the order changed.
+    """
+    if field not in LOCATION_GETTERS:
+        return ""
+    old = [str(v).strip() for v in (before if isinstance(before, list) else [before]) if str(v or "").strip()]
+    new = [str(v).strip() for v in (after if isinstance(after, list) else [after]) if str(v or "").strip()]
+    added = [v for v in new if v.lower() not in {o.lower() for o in old}]
+    removed = [v for v in old if v.lower() not in {n.lower() for n in new}]
+    parts = ([f"added {', '.join(added)}"] if added else []) + ([f"removed {', '.join(removed)}"] if removed else [])
+    if not parts or not old or not new:  # from or to "Not specified": the two columns already say it
+        return ""
+    return f" ({'; '.join(parts)})"
 
 
 # --- Orchestration -------------------------------------------------------------
@@ -562,7 +594,7 @@ def _send_alert(kind: str, tenant_id: str, reg_id: str, actor_uid: str,
         rows = [
             (FIELD_LABELS.get(field, field),
              format_change_value(field, before, bu_labels),
-             format_change_value(field, after, bu_labels))
+             format_change_value(field, after, bu_labels) + list_change_note(field, before, after))
             for field, before, after in (changes or [])
         ]
         now = datetime.now(timezone.utc)

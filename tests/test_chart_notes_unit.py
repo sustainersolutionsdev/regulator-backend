@@ -91,3 +91,29 @@ def test_fingerprint_changes_with_numbers_view_and_model():
 
 def test_empty_view_has_no_data():
     assert not cn.has_data(cn.chart_data([], F, UNITS))
+
+
+# --- v0.13.0: several regions / countries per regulation ---------------------------
+
+def test_region_and_country_count_each_value_so_slices_can_exceed_the_total():
+    regs = [
+        {**reg("m1", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": ["USA", "Canada"],
+         "regions": ["North America", "Europe"], "states": ["California"]},
+        {**reg("m2", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": ["France"], "regions": ["Europe"]},
+        {**reg("m3", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": [], "regions": []},
+        {**reg("m4", "Batteries", "", "2026-01-01", {"BU1": None}), "region": "CA"},  # not migrated yet
+    ]
+    d = cn.chart_data(regs, F, UNITS)
+    assert d["totals"]["regulations"] == 4
+    assert d["region"] == [{"label": "Europe", "count": 2}, {"label": "North America", "count": 2},
+                           {"label": "Not specified", "count": 1}]
+    assert sum(r["count"] for r in d["region"]) == 5  # more than the 4 regulations
+    assert {"label": "CA", "count": 1} not in d["region"]
+    assert {"label": "USA", "count": 2} in d["country"]  # m1, and m4 (a state adds the USA)
+
+
+def test_prompt_explains_the_multi_counting():
+    assert cn.PROMPT_VERSION == "t076-2"
+    assert "counted once for each of its regions or countries" in cn.SYSTEM_PROMPT
+    text = cn.user_prompt(cn.chart_data(REGS, F, UNITS), "all regulations")
+    assert "a regulation with several regions counts in each" in text

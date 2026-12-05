@@ -173,3 +173,17 @@ def test_save_gate_refuses_unconfirmed_sure_match(monkeypatch):
     assert "confirmed_not_duplicate_of" not in ok  # never saved as a regulation field
     plain = {"title": "Something new entirely"}
     assert duplicate_routes.require_duplicate_confirmation(Ctx(), plain) == []
+
+
+# --- v0.13.0: countries, regions and states are lists --------------------------------
+
+def test_prompt_sends_the_lists_for_new_and_existing():
+    import json as _json
+    existing = [{"id": "x1", "title": "Mineral oil ban in France", "region": "EU", "country": "France"}]
+    entry = {"title": "Mineral oil ban in France", "regions": ["Europe"], "states": [], "countries": ["France"]}
+    text = duplicates.user_prompt(entry, duplicates.candidates(entry, existing))
+    new = _json.loads(text.split("NEW entry:\n")[1].split("\n\nEXISTING")[0])
+    assert new["regions"] == ["Europe"] and new["countries"] == ["France"] and "region" not in new
+    old = _json.loads(text.split("EXISTING regulations:\n")[1])[0]
+    assert old["regions"] == ["Europe"] and old["countries"] == ["France"]  # converted from the old texts
+    assert duplicates.PROMPT_VERSION == "t034-2"

@@ -533,3 +533,61 @@ def test_brevo_error_text_never_carries_an_address():
     out = deliver(cfg(), PEOPLE[:1], MSG, post=post)
     assert out["failed"][0]["error"] == "HTTP 400: email '[address]' is not valid"
     assert "acme.example" not in str(out)
+
+
+# ==================================================================================
+# v0.13.0 - countries, regions and states are lists (task 1-2)
+# ==================================================================================
+
+from core.alerts import list_change_note  # noqa: E402
+
+
+def test_email_shows_the_lists_and_state_only_with_the_usa():
+    msg = render({"countries": ["USA", "Canada"], "regions": ["North America", "Europe"],
+                  "states": ["California", "New Mexico"]})
+    assert "- Country: USA, Canada" in msg["text"]
+    assert "- Region: North America, Europe" in msg["text"]
+    assert "- State: California, New Mexico" in msg["text"]
+    assert "California, New Mexico" in msg["html"]
+    msg = render({"countries": ["France"], "regions": ["Europe"], "states": []})
+    assert "- State:" not in msg["text"]
+
+
+def test_email_for_an_unmigrated_record_never_shows_a_state_as_region():
+    msg = render({"region": "CA", "country": ""})
+    assert "- Region: North America" in msg["text"] and "- State: California" in msg["text"]
+    assert "- Region: CA" not in msg["text"]
+
+
+def test_list_change_is_an_update_and_reordering_is_not():
+    before = {**ON, "regions": ["Europe", "Asia"], "states": [], "countries": ["France"]}
+    assert plan_update_alert(before, {"regions": ["Asia", "Europe"], "states": [], "countries": ["France"]}) == (None, [])
+    kind, changes = plan_update_alert(before, {"regions": ["Europe", "Africa"], "states": [], "countries": ["France"]})
+    assert kind == "updated" and changes == [["regions", ["Europe", "Asia"], ["Europe", "Africa"]]]
+
+
+def test_unmigrated_record_compares_by_its_converted_lists():
+    before = {**ON, "region": "CA", "country": "USA"}
+    same = {"regions": ["North America"], "states": ["California"], "countries": ["USA"]}
+    assert plan_update_alert(before, same) == (None, [])
+    kind, changes = plan_update_alert(before, {**same, "states": ["California", "Nevada"]})
+    assert changes == [["states", ["California"], ["California", "Nevada"]]]
+
+
+def test_list_changes_read_readably():
+    assert format_change_value("regions", ["North America", "Europe"], {}) == "North America, Europe"
+    assert format_change_value("states", [], {}) == "Not specified"
+    assert list_change_note("regions", ["Europe", "Africa"], ["Europe", "Asia"]) == " (added Asia; removed Africa)"
+    assert list_change_note("states", ["California"], ["California", "Nevada"]) == " (added Nevada)"
+    assert list_change_note("regions", [], ["Asia"]) == ""  # "Not specified -> Asia" says it already
+    assert list_change_note("title", "a", "b") == ""
+
+
+def test_updated_email_shows_the_list_change(monkeypatch):
+    store = tenant_store({"regions": ["Europe"], "states": [], "countries": ["European Union"]})
+    sent = []
+    monkeypatch.setenv("ALERTS_MODE", "log")
+    monkeypatch.setattr(alerts, "deliver", lambda c, r, m, post=None: sent.append(m) or
+                        {"status": "logged", "sent": [], "failed": [], "message_ids": [], "skipped_test_domain": []})
+    send_regulation_updated_alert("t1", "r1", "u-admin", [["regions", ["Africa"], ["Europe"]]], db=FakeDb(store))
+    assert sent and "- Region: Africa -> Europe (added Europe; removed Africa)" in sent[0]["text"]

@@ -39,7 +39,14 @@ BASE_URL = os.environ.get("PERF_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TENANT_ID = "test-tenant-001"
 TITLE_PREFIX = "T015 Perf Regulation "
 DOMAINS = ["Batteries", "Chemicals", "Energy", "Packaging", "Recycling", "Climate", "Materials"]
-REGIONS = ["", "Federal", "California", "New York", "EU-wide"]
+# v0.13.0: lists (core/locations.py)
+PLACES = [
+    {"countries": [], "regions": [], "states": []},
+    {"countries": ["USA"], "regions": ["North America"], "states": []},
+    {"countries": ["USA"], "regions": ["North America"], "states": ["California"]},
+    {"countries": ["USA"], "regions": ["North America"], "states": ["New York", "New Jersey"]},
+    {"countries": ["European Union"], "regions": ["Europe"], "states": []},
+]
 
 
 def seed(count: int) -> None:
@@ -55,8 +62,7 @@ def seed(count: int) -> None:
             "abbreviatedTitle": f"PERF {i:04d}",
             "dueDate": due.isoformat(),
             "domain": random.choice(DOMAINS),
-            "country": random.choice(["US", "US", "US", "EU"]),
-            "region": random.choice(REGIONS),
+            **random.choice(PLACES),
             "businessUnitIds": random.choice([["BU1"], ["BU2"], ["BU1", "BU2"]]),
             "notes": "",
             "documents": [],

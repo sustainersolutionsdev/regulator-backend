@@ -26,12 +26,14 @@ and the answer says so (aiUnavailable).
 """
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from core import ai_client, duplicates
 from core.deps import RequestContext, get_current_context, require_admin_or_sme
+from core.locations import from_request
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -45,8 +47,12 @@ class DuplicateCheckRequest(BaseModel):
     abbreviated_title: str = ""
     due_date: str = ""
     domain: str = ""
-    country: str = ""
-    region: str = ""
+    # v0.13.0: lists; the v0.12 single texts are still accepted (deploy gap).
+    countries: Optional[list[str]] = None
+    regions: Optional[list[str]] = None
+    states: Optional[list[str]] = None
+    country: Optional[str] = None
+    region: Optional[str] = None
     notes: str = ""
     business_unit_ids: list[str] = []
 
@@ -61,6 +67,7 @@ def _existing(tenant_id: str) -> list[dict]:
 def check_duplicates(payload: DuplicateCheckRequest, ctx: RequestContext = Depends(get_current_context)):
     require_admin_or_sme(ctx)
     entry = payload.model_dump()
+    entry.update(from_request(entry)[0])  # the AI only reads them; nothing is saved here
     if not entry["title"].strip() and not entry["abbreviated_title"].strip():
         raise HTTPException(status_code=400, detail="Enter a title to check for duplicates.")
 
