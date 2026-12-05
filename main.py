@@ -211,7 +211,9 @@ class AddRegulationRequest(BaseModel):
     business_unit_ids: list[str]
     notes: Optional[str] = ""
     documents: Optional[list[DocumentMetadata]] = []
-    add_to_roadmap_dashboard: bool = False
+    # v0.13.0 (task 11; T074, DL-16): Yes unless a caller says No; the form no
+    # longer shows the option.
+    add_to_roadmap_dashboard: bool = True
     # T034 (M5, FR-5.1): ids of existing regulations the SME confirmed are different.
     confirmed_not_duplicate_of: list[str] = []
 

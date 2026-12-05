@@ -138,6 +138,7 @@ class Ctx:
 @pytest.fixture
 def api(monkeypatch):
     calls = []
+    monkeypatch.setenv("FEATURE_CLASSIFY", "true")  # v0.13.0: off by default
 
     def fake_generate_json(tenant_id, feature, contents, **kw):
         calls.append((tenant_id, feature))
@@ -195,3 +196,23 @@ def test_regions_are_continents_v013():
     assert "A US state is not a region" in classify.SYSTEM_PROMPT
     out = classify.parse_output(answer(region={"value": "APJ", "confidence": "high"}), UNITS)
     assert out["region"]["value"] == "Asia"
+
+
+# --- v0.13.0 (task 11; T082, DL-27): switched off by a setting ------------------------
+
+def test_suggest_fields_is_404_while_switched_off(api, monkeypatch):
+    monkeypatch.setenv("FEATURE_CLASSIFY", "false")
+    r = suggest(api)
+    assert r.status_code == 404 and api.calls == []  # the AI is never called
+    monkeypatch.delenv("FEATURE_CLASSIFY")
+    assert suggest(api).status_code == 404  # off when not set at all
+    monkeypatch.setenv("FEATURE_CLASSIFY", "true")
+    assert suggest(api).status_code == 200
+
+
+@pytest.mark.parametrize("value,on", [("true", True), ("TRUE", True), ("1", True), ("yes", True),
+                                      ("false", False), ("0", False), ("", False), ("maybe", False)])
+def test_classify_setting_values(monkeypatch, value, on):
+    from core.config import classify_enabled
+    monkeypatch.setenv("FEATURE_CLASSIFY", value)
+    assert classify_enabled() is on

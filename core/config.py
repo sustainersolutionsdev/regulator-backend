@@ -44,6 +44,15 @@ APP_VERSION = _read_version()
 APP_COMMIT = (os.environ.get("APP_COMMIT") or "local").strip()
 
 
+def classify_enabled() -> bool:
+    """
+    v0.13.0 (task 11; T082, DL-27): "Suggest fields" (T035) is switched off
+    by default and back on with FEATURE_CLASSIFY=true, no code change. Read on
+    each call, so a changed setting needs no restart in tests.
+    """
+    return (os.environ.get("FEATURE_CLASSIFY") or "false").strip().lower() in ("1", "true", "yes", "on")
+
+
 def cors_origins() -> list[str]:
     """Comma-separated CORS_ORIGINS, e.g.
     "https://regulator-dev.web.app,https://regulator-dev.firebaseapp.com,http://localhost:5173"."""

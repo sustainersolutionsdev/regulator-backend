@@ -345,7 +345,14 @@ def test_status_for_any_role(monkeypatch):
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     db.docs[("tenants", "t1", "aiUsageDaily", today)] = {"calls": 3}
     body = client_for(db, "user").get("/ai/status").json()
-    assert body == {"enabled": True, "dailyLimit": 10, "usedToday": 3, "remainingToday": 7}
+    assert body == {"enabled": True, "dailyLimit": 10, "usedToday": 3, "remainingToday": 7, "suggestFields": False}
+
+
+def test_status_says_whether_suggest_fields_is_on_v013(monkeypatch):
+    monkeypatch.setenv("FEATURE_CLASSIFY", "true")
+    assert client_for(FakeDb(), "user").get("/ai/status").json()["suggestFields"] is True
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert client_for(FakeDb(), "user").get("/ai/status").json()["suggestFields"] is False  # no AI, no panel
 
 
 def test_status_when_ai_is_off(monkeypatch):

@@ -161,7 +161,7 @@ def create_regulation(
             }
             for d in payload.get("documents", [])
         ],
-        "addToRoadmapDashboard": payload.get("add_to_roadmap_dashboard", False),
+        "addToRoadmapDashboard": payload.get("add_to_roadmap_dashboard", True),  # v0.13.0: Yes by default
         "createdAt": now,
         "lastUpdated": now,
         "createdBy": actor_uid,

@@ -17,6 +17,7 @@ import datetime as dt
 from fastapi import APIRouter, Depends, Query
 
 from core import ai_client
+from core.config import classify_enabled
 from core.deps import RequestContext, get_current_context, require_admin_or_sme
 
 router = APIRouter()
@@ -35,6 +36,8 @@ def ai_status(ctx: RequestContext = Depends(get_current_context)):
         "dailyLimit": s["daily_limit"],
         "usedToday": used,
         "remainingToday": max(s["daily_limit"] - used, 0),
+        # v0.13.0 (task 11): whether Add Regulation shows "Suggest fields".
+        "suggestFields": bool(s["api_key"]) and classify_enabled(),
     }
 
 

@@ -32,6 +32,8 @@ substitutions:
   # the model and the per-company daily call limit are settings.
   _GEMINI_MODEL: gemini-3.1-flash-lite
   _AI_DAILY_CALL_LIMIT: "300"
+  # v0.13.0 (task 11; T082, DL-27): "Suggest fields" off; "true" switches it back on.
+  _FEATURE_CLASSIFY: "false"
 
 steps:
   - id: build
@@ -67,7 +69,7 @@ steps:
       - --labels=app=regulator,component=api,env=dev
       # "^|^" makes | the separator: CORS_ORIGINS contains commas and the sender
       # address contains "@", so neither can be the separator.
-      - --set-env-vars=^|^GCP_PROJECT=${PROJECT_ID}|DOCUMENTS_BUCKET=${PROJECT_ID}-documents|CORS_ORIGINS=${_CORS_ORIGINS}|ALERTS_DISPATCH=pubsub|ALERTS_TOPIC=regulator-alerts|APP_MODULE=main:app|APP_COMMIT=${SHORT_SHA}|GEMINI_MODEL=${_GEMINI_MODEL}|AI_DAILY_CALL_LIMIT=${_AI_DAILY_CALL_LIMIT}
+      - --set-env-vars=^|^GCP_PROJECT=${PROJECT_ID}|DOCUMENTS_BUCKET=${PROJECT_ID}-documents|CORS_ORIGINS=${_CORS_ORIGINS}|ALERTS_DISPATCH=pubsub|ALERTS_TOPIC=regulator-alerts|APP_MODULE=main:app|APP_COMMIT=${SHORT_SHA}|GEMINI_MODEL=${_GEMINI_MODEL}|AI_DAILY_CALL_LIMIT=${_AI_DAILY_CALL_LIMIT}|FEATURE_CLASSIFY=${_FEATURE_CLASSIFY}
       - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest
 
   - id: deploy-alerts-worker

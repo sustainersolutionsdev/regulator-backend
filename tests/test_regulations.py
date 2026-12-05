@@ -129,6 +129,8 @@ def test_minimal_payload_with_only_required_fields_succeeds():
     }
     resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
+    # v0.13.0 (task 11; T074, DL-16): the form no longer sends the option; Yes by default.
+    assert resp.json()["addToRoadmapDashboard"] is True
 
 
 def test_missing_required_field_returns_422():
