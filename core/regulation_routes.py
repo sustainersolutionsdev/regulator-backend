@@ -8,8 +8,8 @@ T022 - Downloads are served with the type that matches the file's
        extension, plus X-Content-Type-Options: nosniff (M2 QC).
 
 Decided by Srinivas, Oct 13 2026 (DL-6):
-  1. Main details (title, abbreviated title, due date, domain, country,
-     region, business units) can be changed by Admin and SME only.
+  1. Main details (title, abbreviated title, due date, domain, countries,
+     regions, states, business units) can be changed by Admin and SME only.
   2. Users change nothing from the Roadmap; their updates happen on the
      Dashboard only.
   3. Only Admin and SME can remove a regulation.
@@ -63,6 +63,7 @@ from pydantic import BaseModel
 from core.activity import build_activity, latest_note, make_entry
 from core.audit import write_with_audit
 from core.deps import RequestContext, get_current_context, require_admin_or_sme, require_bu_write_access
+from core.locations import from_request, locations_of
 from core.storage import BUCKET_NAME, content_type_for, storage_client, upload_document
 
 router = APIRouter()
@@ -80,13 +81,15 @@ EDITABLE_FIELDS = {
     "abbreviated_title": "abbreviatedTitle",
     "due_date": "dueDate",
     "domain": "domain",
-    "country": "country",
-    "region": "region",
+    "countries": "countries",
+    "regions": "regions",
+    "states": "states",
     "business_unit_ids": "businessUnitIds",
     "notes": "notes",
     "add_to_roadmap_dashboard": "addToRoadmapDashboard",
 }
 REQUIRED_NOT_BLANK = {"title", "due_date", "domain", "business_unit_ids"}
+LOCATION_FIELDS = ("countries", "regions", "states", "country", "region")
 
 
 # --- Shared helpers ------------------------------------------------------------
@@ -122,13 +125,21 @@ def with_document_flags(reg: dict) -> dict:
     Returns the regulation with `key` and `hidden` added to each document,
     for API responses. GET /regulations (main.py) and every endpoint here
     use it, so the frontend never computes document keys itself.
+
+    v0.13.0: also always carries `regions`, `states` and `countries` lists
+    (a record not yet migrated is converted with the migration's mapping),
+    and never the old `region` / `country` texts, so a state such as "CA"
+    can't show as a region on any screen.
     """
     hidden_map = reg.get("hiddenDocuments") or {}
     docs = []
     for d in reg.get("documents") or []:
         key = document_key(d.get("gcsUri", ""))
         docs.append({**d, "key": key, "hidden": key in hidden_map})
-    return {**reg, "documents": docs}
+    out = {**reg, "documents": docs, **locations_of(reg)}
+    out.pop("region", None)
+    out.pop("country", None)
+    return out
 
 
 # --- T014: edit and remove (Admin/SME) -------------------------------------------
@@ -144,11 +155,42 @@ class UpdateRegulationRequest(BaseModel):
     abbreviated_title: Optional[str] = None
     due_date: Optional[str] = None
     domain: Optional[str] = None
+    # v0.13.0: lists (core/locations.py). Sending any of them rewrites all
+    # three, so states are cleared when the USA is taken out of the countries.
+    countries: Optional[list[str]] = None
+    regions: Optional[list[str]] = None
+    states: Optional[list[str]] = None
+    # The v0.12 web app's single texts (deploy gap only), converted.
     country: Optional[str] = None
     region: Optional[str] = None
     business_unit_ids: Optional[list[str]] = None
     notes: Optional[str] = None
     add_to_roadmap_dashboard: Optional[bool] = None
+
+
+def _location_update(changes: dict, current: dict, errors: list) -> dict:
+    """
+    Takes the location fields out of `changes` and returns the three lists to
+    write, merged with the record's current ones (fields not sent keep their
+    value; a record not yet migrated is read with the migration's mapping).
+    Empty when no location field was sent.
+    """
+    sent = {k: changes.pop(k) for k in LOCATION_FIELDS if k in changes}
+    if not sent:
+        return {}
+    data = {k: v for k, v in sent.items() if k in ("country", "region") or v is not None}
+    for k in ("countries", "regions", "states"):
+        if k in sent and sent[k] is None:
+            data[k] = []  # null clears the list
+    now = locations_of(current)
+    if data.get("region") is None:  # the old web app's region text maps both regions and states
+        data.setdefault("regions", now["regions"])
+        data.setdefault("states", now["states"])
+    if "countries" not in data and data.get("country") is None:
+        data.setdefault("countries", now["countries"])
+    lists, location_errors = from_request(data)
+    errors.extend(location_errors)
+    return lists
 
 
 @router.patch("/regulations/{reg_id}")
@@ -172,10 +214,11 @@ def update_regulation(
             errors.append(f"'{field}' cannot be blank")
     if changes.get("due_date") and not DATE_RE.match(changes["due_date"].strip()):
         errors.append("'due_date' must be YYYY-MM-DD")
+    location_update = _location_update(changes, current, errors)
     if errors:
         raise HTTPException(status_code=400, detail=errors)
 
-    update = {}
+    update = dict(location_update)
     for api_field, value in changes.items():
         if value is None:
             # Optional text fields sent as null are cleared to "".

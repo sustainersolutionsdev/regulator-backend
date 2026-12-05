@@ -17,6 +17,7 @@ load_dotenv()
 
 import uuid
 import httpx
+from google.cloud import firestore
 from core.get_test_token import get_id_token
 from core.tenancy import db
 
@@ -105,7 +106,7 @@ def test_admin_edits_fields_and_change_is_audited():
 
     resp = httpx.patch(
         f"{BASE_URL}/regulations/{reg['id']}",
-        json={"title": new_title, "due_date": "2028-06-30", "region": "California", "notes": "Updated scope"},
+        json={"title": new_title, "due_date": "2028-06-30", "regions": ["Europe", "Asia"], "notes": "Updated scope"},
         headers=headers,
         timeout=TIMEOUT,
     )
@@ -114,11 +115,53 @@ def test_admin_edits_fields_and_change_is_audited():
     data = stored(reg["id"])
     assert data["title"] == new_title
     assert data["dueDate"] == "2028-06-30"
-    assert data["region"] == "California"
+    assert data["regions"] == ["Europe", "Asia"]
     assert data["notes"] == "Updated scope"
     assert data["domain"] == "Batteries"  # untouched fields keep their value
     assert data["lastUpdated"] > data["createdAt"]
     assert "update_regulation" in audit_actions(reg["id"])
+
+
+def test_location_lists_edit_v013():
+    headers = auth_header(*TENANT_A_ADMIN)
+    reg = create_regulation(headers, countries=["USA"], regions=["North America"], states=["California"])
+
+    # Only the states sent: the other two lists keep their value.
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"states": ["California", "Nevada"]},
+                       headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    data = stored(reg["id"])
+    assert (data["countries"], data["regions"], data["states"]) == (["USA"], ["North America"], ["California", "Nevada"])
+
+    # Taking the USA out clears the states.
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"countries": ["Canada"]},
+                       headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["states"] == [] and stored(reg["id"])["states"] == []
+
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"regions": ["Other"]},
+                       headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 400
+
+
+def test_unmigrated_record_is_read_and_edited_as_lists_v013():
+    headers = auth_header(*TENANT_A_ADMIN)
+    reg = create_regulation(headers)
+    ref = db.collection("tenants").document(TENANT_A_ID).collection("regulations").document(reg["id"])
+    ref.update({"region": "CA", "country": "USA", "regions": firestore.DELETE_FIELD,
+                "states": firestore.DELETE_FIELD, "countries": firestore.DELETE_FIELD})
+
+    listed = next(r for r in httpx.get(f"{BASE_URL}/regulations", headers=headers, timeout=TIMEOUT).json()
+                  if r["id"] == reg["id"])
+    assert (listed["regions"], listed["states"], listed["countries"]) == (["North America"], ["California"], ["USA"])
+    assert "region" not in listed and "country" not in listed
+
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"regions": ["North America", "Europe"]},
+                       headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    data = stored(reg["id"])
+    assert data["regions"] == ["North America", "Europe"]
+    assert data["states"] == ["California"] and data["countries"] == ["USA"]  # converted, not lost
 
 
 def test_sme_can_edit():

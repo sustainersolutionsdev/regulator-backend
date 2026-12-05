@@ -56,7 +56,8 @@ def test_good_answer():
     out = classify.parse_output(answer(), UNITS)
     assert out["domain"] == {"value": "Batteries", "otherName": "", "confidence": "high",
                              "reason": "The text is about batteries and waste batteries.", "notSure": False}
-    assert out["region"]["value"] == "EU" and out["country"]["value"] == "European Union member states"
+    # v0.13.0: regions are continents, so the old "EU" becomes Europe
+    assert out["region"]["value"] == "Europe" and out["country"]["value"] == "European Union member states"
     assert out["businessUnits"]["value"] == [{"code": "BU3", "name": "Data Centers", "confidence": "medium",
                                               "reason": "Industrial batteries above 2 kWh, as in data centers."}]
 
@@ -64,7 +65,8 @@ def test_good_answer():
 def test_lists_are_matched_loosely_and_off_list_becomes_other():
     out = classify.parse_output(answer(domain={"value": "product longevity/repair", "confidence": "high"},
                                        region={"value": "california", "confidence": "medium"}), UNITS)
-    assert out["domain"]["value"] == "Product Longevity / Repair" and out["region"]["value"] == "California"
+    # v0.13.0: a US state is not a region; it becomes North America
+    assert out["domain"]["value"] == "Product Longevity / Repair" and out["region"]["value"] == "North America"
     out = classify.parse_output(answer(domain={"value": "Other", "otherName": "Water", "confidence": "medium"},
                                        region={"value": "Middle East", "confidence": "high"}), UNITS)
     assert (out["domain"]["value"], out["domain"]["otherName"]) == ("Other", "Water")
@@ -136,6 +138,7 @@ class Ctx:
 @pytest.fixture
 def api(monkeypatch):
     calls = []
+    monkeypatch.setenv("FEATURE_CLASSIFY", "true")  # v0.13.0: off by default
 
     def fake_generate_json(tenant_id, feature, contents, **kw):
         calls.append((tenant_id, feature))
@@ -185,4 +188,31 @@ def test_users_cannot_ask(api):
 def test_prompt_steers_domain_to_the_regulated_product():
     # Srinivas, Nov 19: SB 343 (recyclability labels on packaging) is Packaging.
     assert "products or materials the regulation covers" in classify.SYSTEM_PROMPT
-    assert '"Packaging"' in classify.SYSTEM_PROMPT and classify.PROMPT_VERSION == "t035-2"
+    assert '"Packaging"' in classify.SYSTEM_PROMPT and classify.PROMPT_VERSION == "t035-3"
+
+
+def test_regions_are_continents_v013():
+    assert classify.REGIONS == ["North America", "South America", "Europe", "Asia", "Africa"]
+    assert "A US state is not a region" in classify.SYSTEM_PROMPT
+    out = classify.parse_output(answer(region={"value": "APJ", "confidence": "high"}), UNITS)
+    assert out["region"]["value"] == "Asia"
+
+
+# --- v0.13.0 (task 11; T082, DL-27): switched off by a setting ------------------------
+
+def test_suggest_fields_is_404_while_switched_off(api, monkeypatch):
+    monkeypatch.setenv("FEATURE_CLASSIFY", "false")
+    r = suggest(api)
+    assert r.status_code == 404 and api.calls == []  # the AI is never called
+    monkeypatch.delenv("FEATURE_CLASSIFY")
+    assert suggest(api).status_code == 404  # off when not set at all
+    monkeypatch.setenv("FEATURE_CLASSIFY", "true")
+    assert suggest(api).status_code == 200
+
+
+@pytest.mark.parametrize("value,on", [("true", True), ("TRUE", True), ("1", True), ("yes", True),
+                                      ("false", False), ("0", False), ("", False), ("maybe", False)])
+def test_classify_setting_values(monkeypatch, value, on):
+    from core.config import classify_enabled
+    monkeypatch.setenv("FEATURE_CLASSIFY", value)
+    assert classify_enabled() is on

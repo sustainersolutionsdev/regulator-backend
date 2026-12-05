@@ -32,8 +32,10 @@ def minimal_valid_payload(title_suffix: str = None) -> dict:
         "abbreviated_title": f"Test Reg {suffix}",  # T034: unique, or the duplicate check stops the save
         "due_date": "2027-01-01",
         "domain": "Chemicals",
-        "country": "US",
-        "region": "Federal",
+        # v0.13.0: lists
+        "countries": ["USA", "Canada"],
+        "regions": ["North America", "Europe"],
+        "states": ["California", "New Mexico"],
         "business_unit_ids": ["BU1"],
         "notes": "Smoke test entry",
         "add_to_roadmap_dashboard": True,
@@ -70,8 +72,52 @@ def test_admin_can_create_regulation_with_corrected_fields():
     assert "lastUpdated" in body
 
 
+def test_location_lists_are_stored_and_returned_v013():
+    headers = auth_header(*TENANT_A_ADMIN)
+    payload = minimal_valid_payload()
+    payload.update(countries=["United States", "Canada"], regions=["north america", "Middle East"],
+                   states=["CA", "New Mexico"])
+    resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["countries"] == ["USA", "Canada"]  # the list's spelling
+    assert body["regions"] == ["North America", "Middle East"]  # Other kept as typed
+    assert body["states"] == ["California", "New Mexico"]
+    assert "region" not in body and "country" not in body
+
+
+def test_states_are_dropped_without_the_usa_v013():
+    headers = auth_header(*TENANT_A_ADMIN)
+    payload = minimal_valid_payload()
+    payload.update(countries=["France"], regions=["Europe"], states=["California"])
+    resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["states"] == []
+
+
+def test_bad_location_lists_return_400_v013():
+    headers = auth_header(*TENANT_A_ADMIN)
+    for extra, message in (({"regions": ["Other"]}, "Other region"),
+                           ({"countries": ["USA"], "states": ["Narnia"]}, "Unknown state")):
+        payload = {**minimal_valid_payload(), **extra}
+        resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
+        assert resp.status_code == 400, resp.text
+        assert any(message in e for e in resp.json()["detail"])
+
+
+def test_old_single_texts_are_still_accepted_v013():
+    """The v0.12 web app, for the minutes between the backend and frontend deploys."""
+    headers = auth_header(*TENANT_A_ADMIN)
+    payload = {k: v for k, v in minimal_valid_payload().items() if k not in ("countries", "regions", "states")}
+    payload.update(country="US", region="CA")
+    resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["regions"], body["states"], body["countries"]) == (["North America"], ["California"], ["USA"])
+
+
 def test_minimal_payload_with_only_required_fields_succeeds():
-    """abbreviated_title, country, region, notes, documents are all
+    """abbreviated_title, countries, regions, states, notes, documents are all
     optional per the corrected field set — confirm the endpoint doesn't
     silently require any of them."""
     headers = auth_header(*TENANT_A_ADMIN)
@@ -83,6 +129,8 @@ def test_minimal_payload_with_only_required_fields_succeeds():
     }
     resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
+    # v0.13.0 (task 11; T074, DL-16): the form no longer sends the option; Yes by default.
+    assert resp.json()["addToRoadmapDashboard"] is True
 
 
 def test_missing_required_field_returns_422():

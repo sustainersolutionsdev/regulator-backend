@@ -204,6 +204,24 @@ def test_main_detail_edit_writes_an_updated_entry(admin):
     assert entries[0]["triggeredBy"] == uid_of(admin)
 
 
+def test_list_edit_writes_an_updated_entry_v013(admin):
+    reg_id = create_regulation(admin)
+    assert wait_for_entry(reg_id, "regulation_added")
+    patch_regulation(admin, reg_id, {"regions": ["Europe", "Asia"]})
+    entries = wait_for_entry(reg_id, "regulation_updated")
+    assert len(entries) == 1 and entries[0]["changedFields"] == ["regions"]
+    assert entries[0]["subject"].endswith(" — region changed")
+
+
+def test_resending_the_same_list_in_another_order_sends_nothing_v013(admin):
+    reg_id = create_regulation(admin)
+    patch_regulation(admin, reg_id, {"regions": ["Europe", "Asia"]})
+    assert wait_for_entry(reg_id, "regulation_updated")
+    patch_regulation(admin, reg_id, {"regions": ["Asia", "Europe"]})
+    time.sleep(5)
+    assert len(entries_of_type(reg_id, "regulation_updated")) == 1
+
+
 def test_resending_the_same_value_sends_nothing(admin):
     reg_id = create_regulation(admin)
     patch_regulation(admin, reg_id, {"due_date": "2027-02-18", "domain": "Batteries"})

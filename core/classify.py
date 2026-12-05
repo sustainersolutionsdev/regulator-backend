@@ -18,8 +18,8 @@ Approved design (Nov 17, OPEN-9):
 Kept by code, not left to the AI:
   - Domain must be one of the 17 domains (same list as the form,
     frontend constants/domains.js) or "Other" with a short name;
-  - Region must be one of the form's regions or a US state (constants/
-    regions.js), or "Other" with a short name;
+  - Region must be one of the continents (v0.13.0, constants/regions.js),
+    or "Other" with a short name; a US state is turned into North America;
   - Business Units must be this company's own codes; each needs a reason;
   - every reason is cut short and scrubbed (email addresses, unit codes).
 """
@@ -28,30 +28,25 @@ from __future__ import annotations
 import json
 import re
 
-PROMPT_VERSION = "t035-2"
+from core.locations import CONTINENTS, US_STATES as _US_STATES, map_legacy_region
+
+PROMPT_VERSION = "t035-3"  # v0.13.0: regions are continents; states are separate
 
 MIN_CHARS = 200        # roughly a paragraph
 MAX_CHARS = 20_000     # longer text is cut (and the answer says so)
 REASON_CHARS = 160
 NAME_CHARS = 60
 
-# Same lists as the form (frontend constants/domains.js, constants/regions.js).
+# Same lists as the form (frontend constants/domains.js, constants/regions.js;
+# v0.13.0: regions and US states come from core/locations.py).
 DOMAINS = [
     "Accessibility", "Basel & Waste Classification", "Batteries", "Chemicals", "Circular Economy",
     "Climate", "Eco Design", "Ecolabels", "Energy", "Extended Producer Responsibility", "Materials",
     "Packaging", "Product Longevity / Repair", "Product Takeback", "Recycling",
     "Sustainability Transparency", "Supply Chain Responsibility",
 ]
-REGIONS = ["APJ", "EU", "EMEA", "Americas", "North America", "Latin America", "Asia", "Europe", "UK"]
-US_STATES = [
-    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware",
-    "District of Columbia", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas",
-    "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi",
-    "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York",
-    "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island",
-    "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
-    "West Virginia", "Wisconsin", "Wyoming",
-]
+REGIONS = list(CONTINENTS)
+US_STATES = list(_US_STATES)
 CONFIDENCE = ("high", "medium", "low")
 
 
@@ -79,7 +74,7 @@ Fields:
 1. "domain": exactly one of the DOMAINS given, or "Other" with a short "otherName" (2-4 words) when none fits.
    Choose the domain of the products or materials the regulation covers (for example packaging, batteries, chemicals), not the kind of obligation it imposes (labelling, claims, reporting). Example: a law on recyclability labels for packaging is "Packaging". Use "Sustainability Transparency" only when the regulation is mainly about company-level disclosure or reporting rather than a product or material.
 2. "country": the country or countries the regulation applies to, as written in plain English (e.g. "United States", "France", "European Union member states"). Empty if the text doesn't say.
-3. "region": exactly one of the REGIONS given (US states are allowed when the country is the United States), or "Other" with a short "otherName". Empty if the text doesn't say.
+3. "region": exactly one of the REGIONS given (continents), or "Other" with a short "otherName". A US state is not a region: for a state law, answer "North America". Empty if the text doesn't say.
 4. "businessUnits": which of the company's BUSINESS UNITS the regulation most likely affects, judged from what each unit's name says it makes or does. Use the unit codes given. Leave it empty if the text gives no basis.
 
 For each field give "confidence": "high" (the text says it plainly), "medium" (strongly implied) or "low" (a guess), and a "reason" of at most 20 words pointing to what in the text supports it. Never suggest a compliance status.
@@ -95,7 +90,7 @@ def user_prompt(text: str, units: dict) -> str:
     """units: {code: name} for this company."""
     ctx = {
         "DOMAINS": DOMAINS,
-        "REGIONS": REGIONS + ["(US states when the country is the United States)"],
+        "REGIONS": REGIONS,
         "BUSINESS_UNITS": [{"code": c, "name": n} for c, n in units.items()],
     }
     return json.dumps(ctx, indent=1) + "\n\nPASTED REGULATION TEXT:\n<<<\n" + text + "\n>>>"
@@ -141,12 +136,21 @@ def _listed_field(item, options: list[str], units: dict) -> dict:
             "reason": _reason(item, units), "notSure": False}
 
 
+def _region_field(item, units: dict) -> dict:
+    """v0.13.0: a US state or an old region name (EU, APJ...) is turned into its continent."""
+    if isinstance(item, dict) and _s(item.get("value")) and _s(item.get("value")).lower() != "other":
+        regions, _ = map_legacy_region(_s(item.get("value")))
+        if regions and regions[0] in REGIONS:
+            item = {**item, "value": regions[0]}
+    return _listed_field(item, REGIONS, units)
+
+
 def parse_output(answer, units: dict) -> dict:
     if not isinstance(answer, dict):
         raise InvalidAnswer("answer is not an object")
     out = {
         "domain": _listed_field(answer.get("domain"), DOMAINS, units),
-        "region": _listed_field(answer.get("region"), REGIONS + US_STATES, units),
+        "region": _region_field(answer.get("region"), units),
     }
     country = answer.get("country") if isinstance(answer.get("country"), dict) else {}
     if not _s(country.get("value")):

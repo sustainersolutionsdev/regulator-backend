@@ -139,8 +139,11 @@ def create_regulation(
         "abbreviatedTitle": payload.get("abbreviated_title", ""),
         "dueDate": payload["due_date"],
         "domain": payload["domain"],
-        "country": payload.get("country", ""),
-        "region": payload.get("region", ""),
+        # v0.13.0: lists (core/locations.py); the old `country` / `region`
+        # texts are no longer written.
+        "countries": payload.get("countries") or [],
+        "regions": payload.get("regions") or [],
+        "states": payload.get("states") or [],
         "businessUnitIds": payload["business_unit_ids"],
         "notes": payload.get("notes", ""),
         # Remapped to camelCase for storage — matches every other field's
@@ -158,7 +161,7 @@ def create_regulation(
             }
             for d in payload.get("documents", [])
         ],
-        "addToRoadmapDashboard": payload.get("add_to_roadmap_dashboard", False),
+        "addToRoadmapDashboard": payload.get("add_to_roadmap_dashboard", True),  # v0.13.0: Yes by default
         "createdAt": now,
         "lastUpdated": now,
         "createdBy": actor_uid,

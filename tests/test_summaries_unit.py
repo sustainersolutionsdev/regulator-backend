@@ -385,3 +385,19 @@ def test_download_refuses_other_companies_files():
     assert summary_routes._download("t1", "gs://regulator-dev-documents/tenants/t2/x.pdf") is None
     assert summary_routes._download("t1", "gs://regulator-dev-documents/tenants/t1/../t2/x.pdf") is None
     assert summary_routes._download("t1", "") is None
+
+
+# --- v0.13.0: countries, regions and states are lists --------------------------------
+
+def test_facts_carry_the_lists_and_the_prompt_version_moved():
+    f = summaries.build_facts(flagged(make_reg(countries=["USA", "Canada"], regions=["North America"],
+                                               states=["California"])), [], LABELS, PEOPLE)
+    assert f["regulation"]["countries"] == ["USA", "Canada"]
+    assert f["regulation"]["regions"] == ["North America"] and f["regulation"]["states"] == ["California"]
+    assert "country" not in f["regulation"] and "region" not in f["regulation"]
+    assert summaries.PROMPT_VERSION == "t029-3"  # so every saved summary is written again
+
+
+def test_facts_for_an_unmigrated_record_are_converted():
+    f = summaries.build_facts(flagged(make_reg(region="CA", country="USA")), [], LABELS, PEOPLE)
+    assert f["regulation"]["regions"] == ["North America"] and f["regulation"]["states"] == ["California"]

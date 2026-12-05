@@ -199,12 +199,21 @@ class AddRegulationRequest(BaseModel):
     abbreviated_title: Optional[str] = ""
     due_date: str
     domain: str  # singular per the iWant doc's "Domain:" â€” not multi-select
-    country: Optional[str] = ""
-    region: Optional[str] = ""
+    # v0.13.0 (DL-14 note, v1.9): lists. An "Other" region is its typed name;
+    # states are kept only when the countries include the USA (core/locations.py).
+    countries: Optional[list[str]] = None
+    regions: Optional[list[str]] = None
+    states: Optional[list[str]] = None
+    # The v0.12 web app's single texts, accepted only for the minutes between
+    # the backend and frontend deploys and converted like the migration does.
+    country: Optional[str] = None
+    region: Optional[str] = None
     business_unit_ids: list[str]
     notes: Optional[str] = ""
     documents: Optional[list[DocumentMetadata]] = []
-    add_to_roadmap_dashboard: bool = False
+    # v0.13.0 (task 11; T074, DL-16): Yes unless a caller says No; the form no
+    # longer shows the option.
+    add_to_roadmap_dashboard: bool = True
     # T034 (M5, FR-5.1): ids of existing regulations the SME confirmed are different.
     confirmed_not_duplicate_of: list[str] = []
 
@@ -289,7 +298,12 @@ def add_regulation(
             )
         doc["uploaded_by"] = ctx.uid
 
-    errors = validate_regulation_payload(payload_dict)
+    # v0.13.0: regions / states / countries lists (old single texts converted).
+    from core.locations import from_request
+    locations, location_errors = from_request(payload_dict)
+    payload_dict.update(locations)
+
+    errors = validate_regulation_payload(payload_dict) + location_errors
     if errors:
         raise HTTPException(status_code=400, detail=errors)
 

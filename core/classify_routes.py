@@ -10,6 +10,11 @@ stored - only the usual usage record (tokens, cost; never prompt or answer
 text) is written by the AI client (feature "classify"), against the
 company's daily limit.
 
+v0.13.0 (task 11; T082, DL-27): switched off unless FEATURE_CLASSIFY=true
+(core/config.py). While off, the route answers 404 as if it didn't exist and
+the AI is never called; GET /ai/status tells the web app (suggestFields), so
+the panel is hidden. The code stays, to switch back on without changes.
+
 OPEN-9: when the AI is unavailable, the limit is reached, or its answer is
 unusable, the answer is 200 with aiAvailable false and a plain message, so
 the form simply works as it does without the feature.
@@ -20,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from core import ai_client, classify
+from core.config import classify_enabled
 from core.deps import RequestContext, get_current_context, require_admin_or_sme
 
 logger = logging.getLogger(__name__)
@@ -38,6 +44,8 @@ def _units(ctx: RequestContext) -> dict:
 
 @router.post("/regulations/suggest-fields")
 def suggest_fields(payload: SuggestFieldsRequest, ctx: RequestContext = Depends(get_current_context)):
+    if not classify_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
     require_admin_or_sme(ctx)
     try:
         text, cut = classify.prepare_text(payload.text)

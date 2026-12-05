@@ -258,3 +258,42 @@ def test_ai_problems_show_their_message(api, error, status):
     r = post(api, "action_needed")
     assert r.status_code == status and r.json()["detail"] == error.message
     assert not any(p[2] == "aiInsightSummaries" for p in api.db.docs if len(p) > 2)
+
+
+# --- v0.13.0: countries, regions and states are lists ------------------------------
+
+LIST_REGS = [
+    reg("l1", "2026-03-01", ["BU1"], countries=["USA", "Canada"], regions=["North America"], states=["California"]),
+    reg("l2", "2026-04-01", ["BU1"], countries=["France"], regions=["Europe", "Africa"], states=[]),
+    reg("l3", "2026-05-01", ["BU1"], countries=[], regions=[], states=[]),
+    reg("l4", "2026-06-01", ["BU1"], country="USA", region="NM"),  # not migrated yet
+]
+
+
+def test_list_filters_match_any_selected_value():
+    ids = lambda f: [r["id"] for r in insights.filter_regulations(LIST_REGS, insights.clean_filters(f))]  # noqa: E731
+    assert ids({"region": ["Africa"]}) == ["l2"]
+    assert ids({"region": ["North America"]}) == ["l1", "l4"]
+    assert ids({"region": ["CA"]}) == [] and ids({"region": ["NM"]}) == []  # never regions any more
+    assert ids({"state": ["New Mexico"]}) == ["l4"]
+    assert ids({"state": ["California", "New Mexico"]}) == ["l1", "l4"]
+    assert ids({"country": ["Canada"]}) == ["l1"]
+    assert ids({"country": [insights.NOT_SET]}) == ["l3"]
+    assert ids({"state": [insights.NOT_SET]}) == ["l2", "l3"]
+
+
+def test_state_filter_is_checked_and_labelled():
+    f = insights.clean_filters({"state": ["California", " California "]})
+    assert f["state"] == ["California"]
+    assert "state: California" in insights.view_label(f)
+    with pytest.raises(insights.BadFilters):
+        insights.clean_filters({"state": "California"})
+
+
+def test_views_without_a_state_filter_keep_their_saved_summaries():
+    f = insights.clean_filters({"region": ["Europe"]})
+    without_state = {k: v for k, v in f.items() if k != "state"}
+    raw = json.dumps({"f": without_state, "g": "all"}, sort_keys=True)
+    import hashlib
+    assert insights.filters_key(f, "all") == hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+    assert insights.filters_key({**f, "state": ["Texas"]}, "all") != insights.filters_key(f, "all")

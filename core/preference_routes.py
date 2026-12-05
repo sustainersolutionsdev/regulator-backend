@@ -20,6 +20,12 @@ List-Unsubscribe header to every email, so the inbox shows its own
 app. Lifting it when the person turns alerts on keeps this setting the one
 that decides (core/alerts.py resubscribe_at_provider; send mode only).
 
+v0.13.0 (task 5; F3; November feedback 20) - Saved Roadmap view: the
+Roadmap reopens with the person's last filters, window (2/4/6/10 years and
+its position) and screen (timeline or monthly calendar), on any computer, as
+the Dashboard does. Same rules as the Dashboard view: the web app sends its
+query string (with screen=timeline|calendar), stored per user as-is.
+
 Stored here, NOT on the users/{uid} directory record: GET /users lists every
 document in the users collection, so a preference written for an account
 without a directory record would otherwise appear as an empty People
@@ -60,6 +66,22 @@ def _prefs(ctx: RequestContext) -> dict:
     return snap.to_dict() if snap.exists else {}
 
 
+def _clean_view(raw: str) -> str:
+    """A saved view is one query string: "?" dropped, at most VIEW_MAX_LENGTH, one line."""
+    view = raw.strip().lstrip("?")
+    if len(view) > VIEW_MAX_LENGTH:
+        raise HTTPException(status_code=400, detail=f"View must be {VIEW_MAX_LENGTH} characters or fewer.")
+    if any(c in view for c in "\r\n\t"):
+        raise HTTPException(status_code=400, detail="View must be a single-line query string.")
+    return view
+
+
+def _save_view(ctx: RequestContext, field: str, raw: str) -> dict:
+    view = _clean_view(raw)
+    _pref_ref(ctx).set({field: view, f"{field}UpdatedAt": datetime.now(timezone.utc)}, merge=True)
+    return {"view": view}
+
+
 # --- T020: saved Dashboard view --------------------------------------------------
 
 @router.get("/me/dashboard-view")
@@ -73,17 +95,23 @@ def put_dashboard_view(
     payload: DashboardViewRequest,
     ctx: RequestContext = Depends(get_current_context),
 ):
-    view = payload.view.strip().lstrip("?")
-    if len(view) > VIEW_MAX_LENGTH:
-        raise HTTPException(status_code=400, detail=f"View must be {VIEW_MAX_LENGTH} characters or fewer.")
-    if any(c in view for c in "\r\n\t"):
-        raise HTTPException(status_code=400, detail="View must be a single-line query string.")
+    return _save_view(ctx, "dashboardView", payload.view)
 
-    _pref_ref(ctx).set(
-        {"dashboardView": view, "dashboardViewUpdatedAt": datetime.now(timezone.utc)},
-        merge=True,
-    )
-    return {"view": view}
+
+# --- v0.13.0 (task 5): saved Roadmap view ----------------------------------------
+
+@router.get("/me/roadmap-view")
+def get_roadmap_view(ctx: RequestContext = Depends(get_current_context)):
+    """The caller's own saved Roadmap view, or "" if none. Never another user's."""
+    return {"view": _prefs(ctx).get("roadmapView", "")}
+
+
+@router.put("/me/roadmap-view")
+def put_roadmap_view(
+    payload: DashboardViewRequest,
+    ctx: RequestContext = Depends(get_current_context),
+):
+    return _save_view(ctx, "roadmapView", payload.view)
 
 
 # --- T025: email alerts on/off (DL-9) --------------------------------------------

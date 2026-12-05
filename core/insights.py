@@ -29,6 +29,7 @@ import hashlib
 import json
 import re
 
+from core.locations import GETTERS as LOCATION_GETTERS
 from core.summaries import DISCLAIMER, STATUS_WORDS, scrub, status_label  # noqa: F401  (one disclaimer, one set of words)
 
 PROMPT_VERSION = "t031-2"
@@ -46,7 +47,10 @@ MAX_MORE_NAMES = 50
 MAX_TEXT = 500          # characters per explanation / note sent to the AI
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-MULTI = ("domain", "bu", "country", "region")
+MULTI = ("domain", "bu", "country", "region", "state")
+# v0.13.0: filter key -> the regulation's list (a regulation matches when any
+# of its values is selected; one with none matches "Not specified").
+LIST_FILTERS = {"country": "countries", "region": "regions", "state": "states"}
 
 
 class BadFilters(ValueError):
@@ -56,7 +60,8 @@ class BadFilters(ValueError):
 def clean_filters(raw: dict | None) -> dict:
     """The page's filters, checked and normalised (status is not a filter here)."""
     raw = raw or {}
-    out = {"q": "", "domain": [], "bu": [], "country": [], "region": [], "dueFrom": "", "dueTo": "", "docs": ""}
+    out = {"q": "", "domain": [], "bu": [], "country": [], "region": [], "state": [], "dueFrom": "", "dueTo": "",
+           "docs": ""}
     q = raw.get("q") or ""
     if not isinstance(q, str) or len(q) > 200:
         raise BadFilters("search text is too long")
@@ -87,6 +92,13 @@ def _match_multi(selected: list, value) -> bool:
     return (v or NOT_SET) in selected
 
 
+def _match_any(selected: list, values: list) -> bool:
+    if not selected:
+        return True
+    values = [_norm(v) for v in values if _norm(v)]
+    return any(v in selected for v in values) if values else NOT_SET in selected
+
+
 def filter_regulations(regs: list[dict], f: dict) -> list[dict]:
     """regs: the company's regulations with document flags (with_document_flags)."""
     q = f["q"].lower()
@@ -99,8 +111,9 @@ def filter_regulations(regs: list[dict], f: dict) -> list[dict]:
             hay = " ".join(_norm(x) for x in [r.get("title"), r.get("abbreviatedTitle"), r.get("notes"), *notes]).lower()
             if q not in hay:
                 continue
-        if not (_match_multi(f["domain"], r.get("domain")) and _match_multi(f["country"], r.get("country"))
-                and _match_multi(f["region"], r.get("region"))):
+        if not _match_multi(f["domain"], r.get("domain")):
+            continue
+        if not all(_match_any(f.get(key) or [], LOCATION_GETTERS[field](r)) for key, field in LIST_FILTERS.items()):
             continue
         if f["bu"] and not any(code in (r.get("businessUnitIds") or []) for code in f["bu"]):
             continue
@@ -177,6 +190,8 @@ def counts(entries: list[dict]) -> dict:
 
 def filters_key(f: dict, group: str) -> str:
     """Which saved summary this view and row use (one per view and row)."""
+    if not f.get("state"):  # v0.13.0: views without a State filter keep their saved summaries
+        f = {k: v for k, v in f.items() if k != "state"}
     raw = json.dumps({"f": f, "g": group}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
 
@@ -263,8 +278,9 @@ def view_label(f: dict, unit_names: dict | None = None) -> str:
     parts = []
     if f["dueFrom"] or f["dueTo"]:
         parts.append(f"due {f['dueFrom'] or 'any time'} to {f['dueTo'] or 'any time'}")
-    for key, name in (("domain", "domain"), ("bu", "Business Unit"), ("country", "country"), ("region", "region")):
-        if f[key]:
+    for key, name in (("domain", "domain"), ("bu", "Business Unit"), ("country", "country"), ("region", "region"),
+                      ("state", "state")):
+        if f.get(key):
             shown = ["Not specified" if v == NOT_SET else (unit_names.get(v, v) if key == "bu" else v) for v in f[key]]
             parts.append(f"{name}: {', '.join(shown)}")
     if f["q"]:

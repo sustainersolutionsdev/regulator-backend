@@ -31,7 +31,9 @@ from __future__ import annotations
 
 import re
 
-PROMPT_VERSION = "t034-1"
+from core.locations import locations_of
+
+PROMPT_VERSION = "t034-2"  # v0.13.0: countries / regions / states lists
 
 MAX_CANDIDATES = 5
 MIN_SIMILARITY = 0.45     # title similarity worth showing to the AI
@@ -154,8 +156,7 @@ def _brief(reg: dict) -> dict:
         "abbreviatedName": _norm(reg.get("abbreviatedTitle") or reg.get("abbreviated_title")),
         "dueDate": _norm(reg.get("dueDate") or reg.get("due_date")),
         "domain": _norm(reg.get("domain")),
-        "country": _norm(reg.get("country")),
-        "region": _norm(reg.get("region")),
+        **locations_of(reg),  # v0.13.0: countries, regions, states (lists)
         "notes": _norm(reg.get("notes"))[:NOTES_CHARS],
     }
 
