@@ -252,6 +252,44 @@ def test_hidden_documents_are_not_counted():
     assert visible_document_count(reg) == 1
 
 
+# --- v0.14.0 (task 5; November feedback 8): more detail ---------------------------
+
+def test_email_lists_document_names_with_their_unit_not_hidden_ones():
+    reg = {"documents": [{"gcsUri": "gs://b/a", "fileName": "Rule text.pdf"},
+                         {"gcsUri": "gs://b/b", "fileName": "Gap analysis.xlsx", "buCode": "BU1"},
+                         {"gcsUri": "gs://b/c", "fileName": "Old draft.docx"}],
+           "hiddenDocuments": {alerts._document_key("gs://b/c"): {}}}
+    msg = render(reg)
+    assert "Rule text.pdf<br>Gap analysis.xlsx (Default)" in msg["html"]
+    assert "Old draft.docx" not in msg["html"] and "attached" not in msg["html"]
+    assert "- Documents: Rule text.pdf; Gap analysis.xlsx (Default)" in msg["text"]
+    assert "- Documents: None" in render()["text"]
+
+
+def test_document_names_are_capped_and_escaped():
+    docs = [{"gcsUri": f"gs://b/{i}", "fileName": f"<f{i}>.pdf"} for i in range(13)]
+    names = alerts.document_names({"documents": docs}, {})
+    assert len(names) == alerts.MAX_DOCUMENT_NAMES + 1 and names[-1] == "and 3 more"
+    html = render({"documents": docs})["html"]
+    assert "&lt;f0&gt;.pdf" in html and "<f0>" not in html
+
+
+def test_abbreviated_title_row_and_record_id_in_the_small_print():
+    msg = render()
+    assert "Abbreviated title</td>" in msg["html"] and "- Abbreviated title: Short" in msg["text"]
+    assert "- Abbreviated title: None" in render({"abbreviatedTitle": ""})["text"]
+    assert "Record ID</td>" not in msg["html"]  # no longer a Details row
+    assert "Record ID: <span" in msg["html"] and msg["html"].index("Record ID:") > msg["html"].index("Turn off email alerts")
+    assert msg["text"].rstrip().endswith("Record ID: r1")
+    assert "- Record ID" not in msg["text"]
+
+
+def test_updated_email_says_who_changed_it_added_email_does_not_repeat_it():
+    updated = render_update([("Due date", "18 Aug 2025", "18 Aug 2027")])
+    assert "Changed by</td>" in updated["html"] and "- Changed by: Priya Shah (SME)" in updated["text"]
+    assert "Changed by" not in render()["html"]
+
+
 # --- Sending -----------------------------------------------------------------------
 
 PEOPLE = [{"uid": "a", "email": "a@x.example", "name": "A"}, {"uid": "b", "email": "b@x.example", "name": "B"}]
