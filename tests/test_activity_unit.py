@@ -49,14 +49,12 @@ def test_note_and_documents_saved_together():
 
 # --- can_remove --------------------------------------------------------------------
 
-def test_only_your_own_plain_note_can_be_removed():
+def test_no_note_can_be_removed_from_v014():
+    """DL-25: notes are add-only, including your own plain note."""
     note = {**entry(note="hello"), "id": "a"}
-    assert can_remove(note, "u-priya")
+    assert not can_remove(note, "u-priya")
     assert not can_remove(note, "u-dan")
-    assert not can_remove({**note, "removed": True}, "u-priya")
     assert not can_remove({**note, "statusChanged": True}, "u-priya")
-    assert not can_remove({**note, "documents": [{"key": "k"}]}, "u-priya")
-    assert not can_remove({**note, "legacy": True}, "u-priya")
 
 
 # --- build_activity ------------------------------------------------------------------
@@ -76,7 +74,7 @@ def test_newest_first_with_names_and_removed_left_out():
     out = build_activity(reg(), entries, PEOPLE, "u-priya")
     assert [e["id"] for e in out] == ["b", "a"]
     assert out[0]["actorName"] == "Daniel Ortiz" and out[0]["actorEmail"] == "dan@acme.example"
-    assert out[0]["canRemove"] is False and out[1]["canRemove"] is True
+    assert out[0]["canRemove"] is False and out[1]["canRemove"] is False  # add-only (DL-25)
     assert "actorRole" not in out[0]
 
 
