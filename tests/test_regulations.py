@@ -228,3 +228,31 @@ def test_powerpoint_file_type_is_allowed():
     resp = httpx.post(f"{BASE_URL}/regulations/upload-document", headers=headers, files=files, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
     assert resp.json()["file_name"] == "slides.pptx"
+
+
+def test_related_to_is_stored_for_a_new_version_v014():
+    """v0.14.0 (task 4b, DL-27): saved after the duplicate box or with a Related note -> relatedTo."""
+    headers = auth_header(*TENANT_A_ADMIN)
+    original = httpx.post(f"{BASE_URL}/regulations", json=minimal_valid_payload(), headers=headers, timeout=TIMEOUT).json()
+
+    # Saved despite a clear match (same title): linked to the confirmed one.
+    again = dict(minimal_valid_payload(), title=original["title"], confirmed_not_duplicate_of=[original["id"]])
+    resp = httpx.post(f"{BASE_URL}/regulations", json=again, headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["relatedTo"] == [original["id"]]
+
+    # A Related note (amendment): unknown ids are dropped.
+    amendment = dict(minimal_valid_payload(), related_to=[original["id"], "not-a-regulation", original["id"]])
+    resp = httpx.post(f"{BASE_URL}/regulations", json=amendment, headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 200, resp.text
+    new_id = resp.json()["id"]
+    assert resp.json()["relatedTo"] == [original["id"]]
+
+    listed = {r["id"]: r for r in httpx.get(f"{BASE_URL}/regulations", headers=headers, timeout=TIMEOUT).json()}
+    assert listed[new_id]["relatedTo"] == [original["id"]]
+    assert listed[original["id"]]["relatedTo"] == []
+
+    # An edit leaves the link alone.
+    patched = httpx.patch(f"{BASE_URL}/regulations/{new_id}", json={"notes": "edited"}, headers=headers, timeout=TIMEOUT)
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["relatedTo"] == [original["id"]]

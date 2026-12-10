@@ -216,6 +216,11 @@ class AddRegulationRequest(BaseModel):
     add_to_roadmap_dashboard: bool = True
     # T034 (M5, FR-5.1): ids of existing regulations the SME confirmed are different.
     confirmed_not_duplicate_of: list[str] = []
+    # v0.14.0 (task 4b; DL-27): ids of earlier regulations this one relates to
+    # (an amendment or later version), from the duplicate box's "Related"
+    # note. Stored as relatedTo, with the confirmed ids above, so the screens
+    # can show it directly below the earlier one.
+    related_to: list[str] = []
 
 
 @app.post("/regulations/upload-document")
@@ -279,6 +284,7 @@ def add_regulation(
     payload_dict = payload.model_dump()
     # T034 (FR-5.1): not a regulation field; checked just before the save.
     duplicate_confirmations = payload_dict.pop("confirmed_not_duplicate_of", None) or []
+    related_requested = payload_dict.pop("related_to", None) or []  # v0.14.0 (task 4b)
     
         # T009 hardening (NFR-1, NFR-2): document metadata comes from the
     # client, so it is never trusted as-is.
@@ -310,6 +316,8 @@ def add_regulation(
     # T034 (FR-5.1): a clear match must be confirmed before the save (409 otherwise).
     from core.duplicate_routes import record_duplicate_confirmation, require_duplicate_confirmation
     confirmed_not_duplicate = require_duplicate_confirmation(ctx, payload_dict, duplicate_confirmations)
+    from core.duplicate_routes import resolve_related_to
+    payload_dict["related_to"] = resolve_related_to(ctx, confirmed_not_duplicate, related_requested)
 
     record = create_regulation(
         tenant_id=ctx.tenant_id,
