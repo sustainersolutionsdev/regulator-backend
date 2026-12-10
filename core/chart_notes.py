@@ -22,9 +22,14 @@ The charts:
                             (v0.13.0: a regulation counts once for each of
                             its regions / countries, so these rows can add up
                             to more than the number of regulations)
-  bu                        Business Unit statuses by Business Unit
-  quarter (T077)            Business Unit statuses by due-date quarter, split by status
+  bu                        regulation statuses by Business Unit
+  quarter (T077)            regulation statuses by due-date quarter, split by status
   grid (T077)               Business Unit x status
+
+v0.14.0 (task 9b; November feedback 25h, 27b): the notes say "regulation
+statuses" (one regulation's status in one Business Unit), not "Business
+Unit statuses", as the page does. PROMPT_VERSION t076-3, so saved notes are
+written again.
 """
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ import json
 from core.insights import NOT_SET, STATUS_WORDS, _norm, _status_key, _text, scrub
 from core.locations import countries_of, regions_of
 
-PROMPT_VERSION = "t076-2"  # v0.13.0: regions and countries are lists
+PROMPT_VERSION = "t076-3"  # v0.14.0: "regulation statuses" (task 9b)
 
 CHARTS = ("domain", "region", "country", "bu", "quarter", "grid")
 CHART_TITLES = {
@@ -98,7 +103,7 @@ def chart_data(regs: list[dict], f: dict, unit_names: dict) -> dict:
         grid.setdefault(name, {k: 0 for k in STATUS_KEYS})[status] += 1
 
     return {
-        "totals": {"regulations": len(regs), "businessUnitStatuses": len(unit_rows)},
+        "totals": {"regulations": len(regs), "regulationStatuses": len(unit_rows)},
         "domain": _tally([_field(r, "domain") for r in regs]),
         "region": _tally([v for r in regs for v in _each(regions_of(r))]),
         "country": _tally([v for r in regs for v in _each(countries_of(r))]),
@@ -138,7 +143,7 @@ Rules:
 4. When you mention a status, use its name: Compliant, Pending, Action needed or Not set. You may add the colour in front, as in "red (Action needed)".
 5. Refer to Business Units by the names given.
 6. Each note is at most 2 short sentences (about 35 words): the largest item or the main pattern first, then one useful contrast (for example the next largest, or where Action needed is concentrated). Do not just list every item.
-7. Regulations are counted once. Business Unit statuses count a regulation once per Business Unit, so their total can be higher than the number of regulations. Say "Business Unit statuses" for those charts.
+7. Regulations are counted once. Regulation statuses count a regulation once per Business Unit (its status in that unit), so their total can be higher than the number of regulations. Say "regulation statuses" for those charts, never "Business Unit statuses". For example: "The Computers Business Unit has 6 regulation statuses marked as Not set. There is 1 regulation status marked as Compliant."
 8. In the region and country charts a regulation is counted once for each of its regions or countries, so the rows can add up to more than the number of regulations. Never add those rows up into a total of regulations.
 
 Return JSON only: an object with one key per chart given ("domain", "region", "country", "bu", "quarter", "grid"), each a string."""
@@ -152,10 +157,10 @@ def user_prompt(data: dict, view: str) -> str:
         "country": {"title": CHART_TITLES["country"],
                     "counts": "regulations per country (a regulation with several countries counts in each)",
                     "rows": _trim(data["country"])},
-        "bu": {"title": CHART_TITLES["bu"], "counts": "Business Unit statuses", "rows": _trim(data["bu"])},
-        "quarter": {"title": CHART_TITLES["quarter"], "counts": "Business Unit statuses per due-date quarter, by status",
+        "bu": {"title": CHART_TITLES["bu"], "counts": "regulation statuses", "rows": _trim(data["bu"])},
+        "quarter": {"title": CHART_TITLES["quarter"], "counts": "regulation statuses per due-date quarter, by status",
                     "rows": _rename(_trim(data["quarter"], True))},
-        "grid": {"title": CHART_TITLES["grid"], "counts": "Business Unit statuses per Business Unit, by status",
+        "grid": {"title": CHART_TITLES["grid"], "counts": "regulation statuses per Business Unit, by status",
                  "rows": _rename(_trim(data["grid"], True))},
     }
     payload = {"view": view, "totals": data["totals"], "charts": {k: v for k, v in charts.items() if v["rows"]}}

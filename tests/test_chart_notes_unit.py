@@ -30,7 +30,7 @@ def test_quarter_of():
 
 def test_chart_data_counts_regulations_once_and_statuses_per_unit():
     d = cn.chart_data(REGS, F, UNITS)
-    assert d["totals"] == {"regulations": 3, "businessUnitStatuses": 4}
+    assert d["totals"] == {"regulations": 3, "regulationStatuses": 4}
     assert d["domain"][0] == {"label": "Batteries & EVs", "count": 2}
     assert {"label": "Not specified", "count": 1} in d["country"]
     assert d["bu"] == [{"label": "Data Centers", "count": 2}, {"label": "Printers", "count": 2}]
@@ -43,7 +43,7 @@ def test_chart_data_counts_regulations_once_and_statuses_per_unit():
 
 def test_business_unit_filter_counts_only_selected_units():
     d = cn.chart_data(REGS[:2], {**F, "bu": ["BU1"]}, UNITS)
-    assert d["totals"]["businessUnitStatuses"] == 2
+    assert d["totals"]["regulationStatuses"] == 2
     assert [g["label"] for g in d["grid"]] == ["Printers"]
 
 
@@ -113,7 +113,15 @@ def test_region_and_country_count_each_value_so_slices_can_exceed_the_total():
 
 
 def test_prompt_explains_the_multi_counting():
-    assert cn.PROMPT_VERSION == "t076-2"
+    assert cn.PROMPT_VERSION == "t076-3"
     assert "counted once for each of its regions or countries" in cn.SYSTEM_PROMPT
     text = cn.user_prompt(cn.chart_data(REGS, F, UNITS), "all regulations")
     assert "a regulation with several regions counts in each" in text
+
+
+def test_notes_say_regulation_statuses_v014():
+    """v0.14.0 (task 9b): "regulation statuses", never "Business Unit statuses"."""
+    assert '"regulation statuses"' in cn.SYSTEM_PROMPT
+    assert "6 regulation statuses marked as Not set" in cn.SYSTEM_PROMPT
+    prompt = cn.user_prompt(cn.chart_data(REGS, F, UNITS), "all")
+    assert "Business Unit statuses" not in prompt and "regulation statuses" in prompt
