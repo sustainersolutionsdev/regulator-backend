@@ -4,6 +4,8 @@ T020 - Supporting documents on the Dashboard (FR-2.3, DL-8).
   - POST /regulations/{id}/documents: Admin/SME any unit; User only their
     own unit(s). Each document is tagged with the unit and the uploader.
   - POST /regulations/{id}/documents/hide: Admin/SME only; soft (NFR-8).
+    v0.14.0 (task 1): also whole-regulation documents (no unit), which the
+    Edit panel and the regulation pop-up now remove.
   - GET /regulations/{id}/documents/{key}: any role in the tenant; hidden
     documents and other tenants' regulations return 404 (NFR-1).
 
@@ -31,6 +33,7 @@ TITLE_PREFIX = "T020 Document Regulation "
 TEST_PASSWORD = os.environ["TEST_ACCOUNTS_PASSWORD"].strip()
 TENANT_A_ADMIN = ("admin@testtenant.com", TEST_PASSWORD)
 TENANT_A_USER = ("user@testtenant.com", TEST_PASSWORD)  # BU1 only
+TENANT_A_SME = ("sme@testtenant.com", TEST_PASSWORD)
 TENANT_B_ADMIN = ("admin@tenantb.com", TEST_PASSWORD)
 TENANT_A_ID = "test-tenant-001"
 
@@ -148,6 +151,27 @@ def test_admin_hides_document_softly():
     # Hidden documents can't be downloaded or hidden again.
     assert httpx.get(f"{BASE_URL}/regulations/{reg['id']}/documents/{doc['key']}", headers=admin, timeout=TIMEOUT).status_code == 404
     assert httpx.post(f"{BASE_URL}/regulations/{reg['id']}/documents/hide", json={"key": doc["key"]}, headers=admin, timeout=TIMEOUT).status_code == 404
+
+
+def test_whole_regulation_document_hidden_by_admin_and_sme_not_user():
+    """v0.14.0 (task 1): a document with no unit is removed the same way."""
+    reg = create_regulation()
+    admin, sme, user = auth_header(*TENANT_A_ADMIN), auth_header(*TENANT_A_SME), auth_header(*TENANT_A_USER)
+    first = upload(reg["id"], "", admin).json()
+    second = upload(reg["id"], "", sme, name="second.txt").json()
+    assert not first.get("buCode") and not second.get("buCode")
+
+    def hide(key, headers):
+        return httpx.post(
+            f"{BASE_URL}/regulations/{reg['id']}/documents/hide", json={"key": key}, headers=headers, timeout=TIMEOUT
+        )
+
+    assert hide(first["key"], user).status_code == 403
+    assert hide(first["key"], admin).status_code == 200
+    assert hide(second["key"], sme).status_code == 200
+
+    docs = {d["key"]: d for d in listed(reg["id"], user)["documents"]}
+    assert docs[first["key"]]["hidden"] is True and docs[second["key"]]["hidden"] is True
 
 
 def test_other_tenant_cannot_download_or_upload():
