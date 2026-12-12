@@ -175,15 +175,36 @@ def test_save_gate_refuses_unconfirmed_sure_match(monkeypatch):
     assert duplicate_routes.require_duplicate_confirmation(Ctx(), plain) == []
 
 
+# --- v0.14.0 (task 4b, DL-27): relatedTo --------------------------------------------
+
+def test_related_ids_keep_known_ids_once_confirmed_first():
+    known = {"a", "b", "c"}
+    assert duplicate_routes.clean_related_ids(["b"], ["a", "b", " c ", "zz", ""], known) == ["b", "a", "c"]
+    assert duplicate_routes.clean_related_ids([], [], known) == []
+    many = [str(i) for i in range(20)]
+    assert len(duplicate_routes.clean_related_ids(many, [], set(many))) == duplicate_routes.MAX_RELATED
+
+
+def test_resolve_related_to_reads_only_this_company(monkeypatch):
+    calls = []
+    monkeypatch.setattr(duplicate_routes, "_existing", lambda tenant: calls.append(tenant) or REGS[:3])
+    known_id = REGS[0]["id"]
+    assert duplicate_routes.resolve_related_to(Ctx(), [], [known_id, "other-company-id"]) == [known_id]
+    assert calls == [Ctx().tenant_id]
+    assert duplicate_routes.resolve_related_to(Ctx(), [], []) == []
+    assert len(calls) == 1  # nothing to link: no lookup
+
+
 # --- v0.13.0: countries, regions and states are lists --------------------------------
 
 def test_prompt_sends_the_lists_for_new_and_existing():
     import json as _json
-    existing = [{"id": "x1", "title": "Mineral oil ban in France", "region": "EU", "country": "France"}]
+    existing = [{"id": "x1", "title": "Mineral oil ban in France", "regions": ["Europe"], "states": [], "countries": ["France"],
+                 "region": "EU", "country": "France"}]  # v0.14.0: old texts left behind are not sent
     entry = {"title": "Mineral oil ban in France", "regions": ["Europe"], "states": [], "countries": ["France"]}
     text = duplicates.user_prompt(entry, duplicates.candidates(entry, existing))
     new = _json.loads(text.split("NEW entry:\n")[1].split("\n\nEXISTING")[0])
     assert new["regions"] == ["Europe"] and new["countries"] == ["France"] and "region" not in new
     old = _json.loads(text.split("EXISTING regulations:\n")[1])[0]
-    assert old["regions"] == ["Europe"] and old["countries"] == ["France"]  # converted from the old texts
+    assert old["regions"] == ["Europe"] and old["countries"] == ["France"] and "region" not in old
     assert duplicates.PROMPT_VERSION == "t034-2"

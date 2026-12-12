@@ -18,8 +18,12 @@ NAMES = {"BU1": "Printers", "BU2": "Computers", "BU3": "Data Centers"}
 
 
 def reg(rid, due, units, statuses=None, **kw):
+    # v0.14.0 (task 12): records carry the lists only; country= / region= make one-item lists.
+    country, region = kw.pop("country", "USA"), kw.pop("region", "")
     return {"id": rid, "title": f"Regulation {rid}", "abbreviatedTitle": rid.upper(), "dueDate": due,
-            "domain": kw.pop("domain", "Batteries"), "country": kw.pop("country", "US"), "region": kw.pop("region", ""),
+            "domain": kw.pop("domain", "Batteries"),
+            "countries": kw.pop("countries", [country] if country else []),
+            "regions": kw.pop("regions", [region] if region else []), "states": kw.pop("states", []),
             "businessUnitIds": units, "buStatuses": statuses or {}, "addToRoadmapDashboard": True,
             "documents": kw.pop("documents", []), "notes": kw.pop("notes", ""), **kw}
 
@@ -266,20 +270,21 @@ LIST_REGS = [
     reg("l1", "2026-03-01", ["BU1"], countries=["USA", "Canada"], regions=["North America"], states=["California"]),
     reg("l2", "2026-04-01", ["BU1"], countries=["France"], regions=["Europe", "Africa"], states=[]),
     reg("l3", "2026-05-01", ["BU1"], countries=[], regions=[], states=[]),
-    reg("l4", "2026-06-01", ["BU1"], country="USA", region="NM"),  # not migrated yet
+    {**reg("l4", "2026-06-01", ["BU1"], countries=[], regions=[], states=[]),
+     "country": "USA", "region": "NM"},  # v0.14.0: old texts left behind are never read
 ]
 
 
 def test_list_filters_match_any_selected_value():
     ids = lambda f: [r["id"] for r in insights.filter_regulations(LIST_REGS, insights.clean_filters(f))]  # noqa: E731
     assert ids({"region": ["Africa"]}) == ["l2"]
-    assert ids({"region": ["North America"]}) == ["l1", "l4"]
+    assert ids({"region": ["North America"]}) == ["l1"]
     assert ids({"region": ["CA"]}) == [] and ids({"region": ["NM"]}) == []  # never regions any more
-    assert ids({"state": ["New Mexico"]}) == ["l4"]
-    assert ids({"state": ["California", "New Mexico"]}) == ["l1", "l4"]
+    assert ids({"state": ["New Mexico"]}) == []
+    assert ids({"state": ["California", "New Mexico"]}) == ["l1"]
     assert ids({"country": ["Canada"]}) == ["l1"]
-    assert ids({"country": [insights.NOT_SET]}) == ["l3"]
-    assert ids({"state": [insights.NOT_SET]}) == ["l2", "l3"]
+    assert ids({"country": [insights.NOT_SET]}) == ["l3", "l4"]
+    assert ids({"state": [insights.NOT_SET]}) == ["l2", "l3", "l4"]
 
 
 def test_state_filter_is_checked_and_labelled():

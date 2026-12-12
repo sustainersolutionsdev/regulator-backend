@@ -20,6 +20,12 @@ require_duplicate_confirmation(ctx, payload)   used by POST /regulations.
     The confirmation is stored on the new regulation and audited
     (record_duplicate_confirmation), with who confirmed it and when.
 
+resolve_related_to(ctx, confirmed, requested)   used by POST /regulations.
+    v0.14.0 (task 4b, DL-27): a regulation saved after the duplicate box,
+    or with a Related note, is linked to the earlier ones (relatedTo), so
+    the Roadmap and Dashboard show it directly below them. Only ids of live
+    regulations in the caller's company are kept (NFR-1).
+
 OPEN-9 (approved design, Nov 17): the AI never blocks a save. If it is
 unavailable, or the daily limit is reached, the text check alone decides
 and the answer says so (aiUnavailable).
@@ -47,12 +53,10 @@ class DuplicateCheckRequest(BaseModel):
     abbreviated_title: str = ""
     due_date: str = ""
     domain: str = ""
-    # v0.13.0: lists; the v0.12 single texts are still accepted (deploy gap).
+    # v0.13.0: lists. v0.14.0 (task 12): the old single texts are gone.
     countries: Optional[list[str]] = None
     regions: Optional[list[str]] = None
     states: Optional[list[str]] = None
-    country: Optional[str] = None
-    region: Optional[str] = None
     notes: str = ""
     business_unit_ids: list[str] = []
 
@@ -116,6 +120,27 @@ def require_duplicate_confirmation(ctx: RequestContext, payload: dict, confirmed
         })
     known = {r["id"] for r in regs}
     return [i for i in dict.fromkeys(confirmed) if i in known]
+
+
+MAX_RELATED = 10
+
+
+def clean_related_ids(confirmed: list, requested: list, known: set) -> list[str]:
+    """
+    The relatedTo list: the confirmed ids first, then the Related ones, each
+    once, only ids in `known` (this company's live regulations), at most
+    MAX_RELATED.
+    """
+    ids = [str(i).strip() for i in [*(confirmed or []), *(requested or [])] if str(i).strip()]
+    return [i for i in dict.fromkeys(ids) if i in known][:MAX_RELATED]
+
+
+def resolve_related_to(ctx: RequestContext, confirmed: list[str], requested: list | None) -> list[str]:
+    """relatedTo for a new regulation (v0.14.0, task 4b); [] without a lookup when there is nothing to link."""
+    if not confirmed and not requested:
+        return []
+    known = {r["id"] for r in _existing(ctx.tenant_id)}
+    return clean_related_ids(confirmed, requested or [], known)
 
 
 def record_duplicate_confirmation(ctx: RequestContext, regulation_id: str, confirmed: list[str]) -> None:

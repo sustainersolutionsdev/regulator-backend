@@ -60,7 +60,7 @@ from fastapi.responses import Response
 from google.cloud import firestore
 from pydantic import BaseModel
 
-from core.activity import build_activity, latest_note, make_entry
+from core.activity import build_activity, make_entry
 from core.audit import write_with_audit
 from core.deps import RequestContext, get_current_context, require_admin_or_sme, require_bu_write_access
 from core.locations import from_request, locations_of
@@ -89,7 +89,7 @@ EDITABLE_FIELDS = {
     "add_to_roadmap_dashboard": "addToRoadmapDashboard",
 }
 REQUIRED_NOT_BLANK = {"title", "due_date", "domain", "business_unit_ids"}
-LOCATION_FIELDS = ("countries", "regions", "states", "country", "region")
+LOCATION_FIELDS = ("countries", "regions", "states")  # v0.14.0: no "country" / "region"
 
 
 # --- Shared helpers ------------------------------------------------------------
@@ -126,10 +126,10 @@ def with_document_flags(reg: dict) -> dict:
     for API responses. GET /regulations (main.py) and every endpoint here
     use it, so the frontend never computes document keys itself.
 
-    v0.13.0: also always carries `regions`, `states` and `countries` lists
-    (a record not yet migrated is converted with the migration's mapping),
+    v0.13.0: also always carries `regions`, `states` and `countries` lists,
     and never the old `region` / `country` texts, so a state such as "CA"
-    can't show as a region on any screen.
+    can't show as a region on any screen. v0.14.0 (task 12): the lists are
+    read as stored; the old texts are never read, only left out.
     """
     hidden_map = reg.get("hiddenDocuments") or {}
     docs = []
@@ -160,9 +160,7 @@ class UpdateRegulationRequest(BaseModel):
     countries: Optional[list[str]] = None
     regions: Optional[list[str]] = None
     states: Optional[list[str]] = None
-    # The v0.12 web app's single texts (deploy gap only), converted.
-    country: Optional[str] = None
-    region: Optional[str] = None
+    # v0.14.0 (task 12): the v0.12 single texts are no longer accepted.
     business_unit_ids: Optional[list[str]] = None
     notes: Optional[str] = None
     add_to_roadmap_dashboard: Optional[bool] = None
@@ -172,22 +170,14 @@ def _location_update(changes: dict, current: dict, errors: list) -> dict:
     """
     Takes the location fields out of `changes` and returns the three lists to
     write, merged with the record's current ones (fields not sent keep their
-    value; a record not yet migrated is read with the migration's mapping).
-    Empty when no location field was sent.
+    value). Empty when no location field was sent.
     """
     sent = {k: changes.pop(k) for k in LOCATION_FIELDS if k in changes}
     if not sent:
         return {}
-    data = {k: v for k, v in sent.items() if k in ("country", "region") or v is not None}
-    for k in ("countries", "regions", "states"):
-        if k in sent and sent[k] is None:
-            data[k] = []  # null clears the list
     now = locations_of(current)
-    if data.get("region") is None:  # the old web app's region text maps both regions and states
-        data.setdefault("regions", now["regions"])
-        data.setdefault("states", now["states"])
-    if "countries" not in data and data.get("country") is None:
-        data.setdefault("countries", now["countries"])
+    # null clears a list; a field not sent keeps the record's value.
+    data = {k: (sent[k] if sent[k] is not None else []) if k in sent else now[k] for k in LOCATION_FIELDS}
     lists, location_errors = from_request(data)
     errors.extend(location_errors)
     return lists
@@ -538,40 +528,13 @@ def remove_activity_note(
     ctx: RequestContext = Depends(get_current_context),
 ):
     """
-    Removes your own note (T065). Soft: the entry is kept and marked removed
-    (NFR-8), and stops showing. An entry that changed the status or added a
-    document can't be removed. If it was the unit's latest note, the unit
-    shows the previous one.
+    Refused for everyone from v0.14.0 (DL-25): notes are add-only, so the
+    history stays complete. Notes removed before v0.14.0 stay hidden (their
+    entries keep `removed`). The regulation is still checked first, so a
+    missing regulation or another company's answers 404 as before.
     """
-    reg_ref, current = _get_live_regulation(ctx, reg_id)
-    entry_ref = reg_ref.collection("activity").document(entry_id)
-    snap = entry_ref.get()
-    entry = {"id": entry_id, **(snap.to_dict() or {})} if snap.exists else None
-    if entry is None or entry.get("removed"):
-        raise HTTPException(status_code=404, detail="Note not found.")
-    if entry.get("actorUid") != ctx.uid:
-        raise HTTPException(status_code=403, detail="You can only remove your own notes.")
-    if entry.get("statusChanged") or entry.get("documents") or not entry.get("note"):
-        raise HTTPException(
-            status_code=400,
-            detail="Only a note on its own can be removed; a status change or document stays on record.",
-        )
-
-    bu_code = entry.get("buCode")
-    now = datetime.now(timezone.utc)
-    also_set = []
-    unit = (current.get("buStatuses") or {}).get(bu_code) or {}
-    if (unit.get("note") or "").strip() == entry["note"]:
-        replacement = latest_note(_entries(reg_ref, bu_code), bu_code, skip_id=entry_id)
-        also_set.append((reg_ref, {"buStatuses": {bu_code: {"note": replacement}}}))
-
-    write_with_audit(
-        tenant_id=ctx.tenant_id,
-        doc_ref=entry_ref,
-        data={"removed": True, "removedAt": now, "removedBy": ctx.uid},
-        actor_uid=ctx.uid,
-        actor_role=ctx.role,
-        action="remove_activity_note",
-        also_set=also_set,
+    _get_live_regulation(ctx, reg_id)
+    raise HTTPException(
+        status_code=403,
+        detail="Notes can't be removed. Add a new note to correct or update one.",
     )
-    return {"id": entry_id, "removed": True}

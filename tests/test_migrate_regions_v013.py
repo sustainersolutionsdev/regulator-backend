@@ -101,3 +101,12 @@ def test_backup_then_apply_is_idempotent(tmp_path):
     # running again changes nothing
     again = mig.plan(list(store.items()))
     assert all(r["skip"] for r in again) and mig.apply_rows(again, write) == 0
+
+
+# --- v0.14.0 (task 12): the whole-record conversion now lives in this tool -----------
+
+def test_a_state_in_the_old_region_adds_the_usa():
+    got = mig.legacy_locations({"region": "CA", "country": ""})
+    assert got == {"regions": ["North America"], "states": ["California"], "countries": ["USA"], "unmatchedCountries": []}
+    got = mig.legacy_locations({"region": "NM", "country": "Mexico"})
+    assert got["countries"] == ["Mexico", "USA"]

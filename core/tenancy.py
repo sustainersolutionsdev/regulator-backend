@@ -162,6 +162,9 @@ def create_regulation(
             for d in payload.get("documents", [])
         ],
         "addToRoadmapDashboard": payload.get("add_to_roadmap_dashboard", True),  # v0.13.0: Yes by default
+        # v0.14.0 (task 4b, DL-27): earlier regulations this one relates to;
+        # main.py has already kept only ids in this tenant. [] when none.
+        "relatedTo": list(payload.get("related_to") or []),
         "createdAt": now,
         "lastUpdated": now,
         "createdBy": actor_uid,

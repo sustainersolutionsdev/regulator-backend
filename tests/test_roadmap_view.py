@@ -68,3 +68,11 @@ def test_too_long_or_multiline_roadmap_view_rejected():
     admin = auth_header(*TENANT_A_ADMIN)
     assert put_view("q=" + "x" * 2000, admin).status_code == 400
     assert put_view("screen=timeline\nq=x", admin).status_code == 400
+
+
+def test_roadmap_view_keeps_the_sort_v014():
+    """v0.14.0 (task 2): the Regulation sort (sort=az|za) is saved with the view, as sent."""
+    headers = auth_header(*TENANT_A_ADMIN)
+    view = "screen=timeline&years=6&sort=za&domain=Chemicals"
+    assert put_view(view, headers).json()["view"] == view
+    assert get_view(headers).json()["view"] == view

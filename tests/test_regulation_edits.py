@@ -17,7 +17,6 @@ load_dotenv()
 
 import uuid
 import httpx
-from google.cloud import firestore
 from core.get_test_token import get_id_token
 from core.tenancy import db
 
@@ -144,24 +143,30 @@ def test_location_lists_edit_v013():
     assert resp.status_code == 400
 
 
-def test_unmigrated_record_is_read_and_edited_as_lists_v013():
+def test_old_texts_are_never_read_or_accepted_v014():
+    """v0.14.0 (task 12): only the lists count; old texts are ignored in a PATCH and never shown."""
     headers = auth_header(*TENANT_A_ADMIN)
     reg = create_regulation(headers)
     ref = db.collection("tenants").document(TENANT_A_ID).collection("regulations").document(reg["id"])
-    ref.update({"region": "CA", "country": "USA", "regions": firestore.DELETE_FIELD,
-                "states": firestore.DELETE_FIELD, "countries": firestore.DELETE_FIELD})
+    ref.update({"region": "CA", "country": "USA", "regions": ["Europe"], "states": [], "countries": ["France"]})
 
     listed = next(r for r in httpx.get(f"{BASE_URL}/regulations", headers=headers, timeout=TIMEOUT).json()
                   if r["id"] == reg["id"])
-    assert (listed["regions"], listed["states"], listed["countries"]) == (["North America"], ["California"], ["USA"])
+    assert (listed["regions"], listed["states"], listed["countries"]) == (["Europe"], [], ["France"])
     assert "region" not in listed and "country" not in listed
 
-    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"regions": ["North America", "Europe"]},
+    # Only the old keys: they are ignored, so there is nothing to update.
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"region": "NM", "country": "Canada"},
+                       headers=headers, timeout=TIMEOUT)
+    assert resp.status_code == 400 and resp.json()["detail"] == "No fields to update.", resp.text
+
+    # The old keys beside a real change: the change is saved, the old keys do nothing.
+    resp = httpx.patch(f"{BASE_URL}/regulations/{reg['id']}", json={"notes": "edited", "region": "NM", "country": "Canada"},
                        headers=headers, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
     data = stored(reg["id"])
-    assert data["regions"] == ["North America", "Europe"]
-    assert data["states"] == ["California"] and data["countries"] == ["USA"]  # converted, not lost
+    assert data["notes"] == "edited"
+    assert (data["regions"], data["states"], data["countries"]) == (["Europe"], [], ["France"])
 
 
 def test_sme_can_edit():

@@ -11,6 +11,10 @@ suggestions and Niranjan's Oct 27 notes:
     is soft (the entry stays, marked removed, NFR-8). Entries that changed
     the status or added a document can't be removed, so the record of what
     happened stays complete.
+  - v0.14.0 (DL-25; November feedback 11a): notes are add-only. Nobody can
+    remove a note any more, including their own (can_remove is always False
+    and the DELETE route answers 403). Notes removed before v0.14.0 keep
+    their `removed` flag and stay hidden.
 
 Stored: tenants/{t}/regulations/{id}/activity/{auto-id}
   {buCode, actorUid, actorRole, at, statusChanged, status, previousStatus,
@@ -72,15 +76,11 @@ def make_entry(*, bu_code: str, actor_uid: str, actor_role: str, now, previous_s
 
 
 def can_remove(entry: dict, uid: str) -> bool:
-    """Your own note only; never an entry that changed the status or added a document."""
-    return (
-        not entry.get("legacy")
-        and not entry.get("removed")
-        and entry.get("actorUid") == uid
-        and not entry.get("statusChanged")
-        and not entry.get("documents")
-        and bool(entry.get("note"))
-    )
+    """
+    Always False from v0.14.0: notes are add-only (DL-25). Kept, with its
+    signature, so `canRemove` stays in the API for older screens.
+    """
+    return False
 
 
 def build_activity(reg: dict, entries: list[dict], people: dict, uid: str,

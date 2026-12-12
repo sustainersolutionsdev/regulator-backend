@@ -8,6 +8,14 @@ Run from regulator-backend:
     python tools\\send_test_alert.py --to you@example.com
     python tools\\send_test_alert.py --to you@example.com --reg <regulation id>
 
+v0.14.0 (task 5): for the sample sent with the release note -
+    --updated        the "Regulation updated" email instead, with a sample
+                     "What changed" row (the notes) and "Changed by"
+    --save FILE      write the email to FILE (.html, plus a .txt beside it)
+                     and send nothing; --to is then not needed
+    python tools\\send_test_alert.py --save sample-alert.html
+    python tools\\send_test_alert.py --updated --save sample-update.html
+
 Without --reg it uses the most recently added regulation on the Dashboard
 in test-tenant-001. Uses BREVO_API_KEY, ALERT_SENDER_EMAIL,
 ALERT_SENDER_NAME and APP_BASE_URL from .env; ALERTS_MODE is ignored here.
@@ -34,12 +42,16 @@ TENANT = "test-tenant-001"
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--to", required=True, help="the one address to send to")
+    parser.add_argument("--to", help="the one address to send to")
     parser.add_argument("--reg", help="regulation id (default: newest on the Dashboard)")
+    parser.add_argument("--updated", action="store_true", help='the "Regulation updated" email (v0.14.0)')
+    parser.add_argument("--save", metavar="FILE", help="write the email to FILE (.html) and .txt; send nothing")
     args = parser.parse_args()
+    if not args.to and not args.save:
+        parser.error("give --to (send one email) or --save (write it to a file)")
 
     cfg = alert_settings()
-    if not cfg["api_key"] or not cfg["sender_email"]:
+    if not args.save and (not cfg["api_key"] or not cfg["sender_email"]):
         print("BREVO_API_KEY and ALERT_SENDER_EMAIL must be set in .env.")
         return 1
 
@@ -61,11 +73,27 @@ def main() -> int:
             return 1
         reg = max(regs, key=lambda r: r.get("createdAt") or datetime.min.replace(tzinfo=timezone.utc))
 
-    tenant_name, bu_labels, _, _, actor = _tenant_context(tenant_ref, reg.get("createdBy", ""))
+    actor_uid = (reg.get("lastUpdatedBy") if args.updated else None) or reg.get("createdBy", "")
+    tenant_name, bu_labels, _, _, actor = _tenant_context(tenant_ref, actor_uid)
+    changes = None
+    if args.updated:
+        # A sample row only, to show the layout: the real email lists the real changes.
+        changes = [("Notes", "(earlier notes - sample)", reg.get("notes") or "None")]
     message = render_alert(
-        "added", reg, tenant_name=tenant_name, bu_labels=bu_labels, actor=actor,
-        app_base_url=cfg["app_base_url"], when=datetime.now(timezone.utc),
+        "updated" if args.updated else "added", reg, tenant_name=tenant_name, bu_labels=bu_labels,
+        actor=actor, app_base_url=cfg["app_base_url"], when=datetime.now(timezone.utc), changes=changes,
     )
+    if args.save:
+        html_path = args.save if args.save.lower().endswith(".html") else args.save + ".html"
+        text_path = html_path[:-5] + ".txt"
+        with open(html_path, "w", encoding="utf-8") as f:
+            f.write(message["html"])
+        with open(text_path, "w", encoding="utf-8") as f:
+            f.write(f"Subject: {message['subject']}\n\n{message['text']}\n")
+        print(f"Regulation: {reg.get('title')} ({reg['id']})")
+        print(f"Subject:    {message['subject']}")
+        print(f"Saved:      {html_path} and {text_path} (nothing sent)")
+        return 0
     print(f"Regulation: {reg.get('title')} ({reg['id']})")
     print(f"Subject:    {message['subject']}")
     print(f"From:       {cfg['sender_name']} <{cfg['sender_email']}>")

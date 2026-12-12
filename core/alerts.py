@@ -39,6 +39,12 @@ Even in send mode, addresses on ALERTS_BLOCKED_DOMAINS (default: the two
 test-tenant domains) are never emailed, so test accounts can't use up the
 daily quota or bounce.
 
+v0.14.0 (task 5; November feedback 8): more detail in the email. Details
+now lists the abbreviated title, the names of the attached documents
+(each unit's marked with the unit; at most MAX_DOCUMENT_NAMES, then "and N
+more") instead of only a count, and on "updated" emails who made the change
+(Changed by). Record ID moves to the small print at the bottom.
+
 Every alert writes one entry to tenants/{tenantId}/alertsLog (D4): what was
 sent, to whom (user IDs, not addresses), who opted out, and what failed.
 Nothing here ever raises into the request: a failure is logged and recorded.
@@ -149,9 +155,36 @@ def _document_key(gcs_uri: str) -> str:
     return hashlib.sha1(gcs_uri.encode("utf-8")).hexdigest()[:16]
 
 
-def visible_document_count(reg: dict) -> int:
+def visible_documents(reg: dict) -> list:
+    """The regulation's documents that haven't been removed (hidden), in upload order."""
     hidden = reg.get("hiddenDocuments") or {}
-    return sum(1 for d in reg.get("documents") or [] if _document_key(d.get("gcsUri", "")) not in hidden)
+    return [d for d in reg.get("documents") or [] if _document_key(d.get("gcsUri", "")) not in hidden]
+
+
+def visible_document_count(reg: dict) -> int:
+    return len(visible_documents(reg))
+
+
+MAX_DOCUMENT_NAMES = 10
+
+
+def document_names(reg: dict, bu_labels: dict) -> list:
+    """
+    v0.14.0 (task 5): one line per attached document: its file name, and for
+    a unit's document " (unit name)". At most MAX_DOCUMENT_NAMES lines, then
+    "and N more". [] when there are none.
+    """
+    names = []
+    for d in visible_documents(reg):
+        name = _one_line(d.get("fileName") or "") or "Unnamed file"
+        bu = d.get("buCode")
+        if bu:
+            name += f" ({_one_line(bu_labels.get(bu) or bu)})"
+        names.append(name)
+    if len(names) > MAX_DOCUMENT_NAMES:
+        more = len(names) - MAX_DOCUMENT_NAMES
+        names = names[:MAX_DOCUMENT_NAMES] + [f"and {more} more"]
+    return names
 
 
 def select_recipients(users: list, prefs: dict) -> tuple:
@@ -198,10 +231,12 @@ def _field_rows(rows) -> str:
     out = []
     for label, value, mono in rows:
         style = f"font-family:{MONO};font-size:13px;" if mono else ""
+        # v0.14.0: a list (document names) shows one item per line.
+        shown = "<br>".join(_e(v) for v in value) if isinstance(value, list) else _e(value)
         out.append(
             f'<tr><td style="padding:4px 12px 4px 0;color:#475569;font-size:14px;white-space:nowrap;'
             f'vertical-align:top;width:140px;">{_e(label)}</td>'
-            f'<td style="padding:4px 0;color:{NAVY};font-size:14px;{style}">{_e(value)}</td></tr>'
+            f'<td style="padding:4px 0;color:{NAVY};font-size:14px;{style}">{shown}</td></tr>'
         )
     return "".join(out)
 
@@ -261,9 +296,16 @@ def render_alert(
 
     units = list(reg.get("businessUnitIds") or [])
     unit_names = [f"{bu_labels[bu]} ({bu})" if bu_labels.get(bu) else bu for bu in units]
-    docs = visible_document_count(reg)
+    doc_names = document_names(reg, bu_labels)  # v0.14.0 (task 5): names, not only a count
     places = locations_of(reg)  # v0.13.0: lists
-    fields = [
+    actor_role = ROLE_LABELS.get(actor.get("role"), "")
+    who = _one_line(actor.get("displayName") or actor.get("email") or "Someone")
+    who_with_role = f"{who}{f' ({actor_role})' if actor_role else ''}"
+    fields = []
+    if not added:
+        fields.append(("Changed by", who_with_role, False))  # v0.14.0 (task 5)
+    fields += [
+        ("Abbreviated title", _one_line(reg.get("abbreviatedTitle")) or "None", False),  # v0.14.0 (task 5)
         ("Due date", due, False),
         ("Domain", reg.get("domain") or "Not specified", False),
         ("Country", joined(places["countries"]), False),
@@ -273,10 +315,10 @@ def render_alert(
         fields.append(("State", joined(places["states"]), False))
     fields += [
         ("Business units", ", ".join(unit_names) or "Not specified", False),
-        ("Documents", f"{docs} attached" if docs else "None", False),
+        ("Documents", doc_names or "None", False),
         ("Notes", reg.get("notes") or "None", False),
-        ("Record ID", reg.get("id", ""), True),
     ]
+    record_id = reg.get("id", "")  # v0.14.0 (task 5): in the small print, not the details
     statuses = reg.get("buStatuses") or {}
     unit_status = []
     for bu, shown in zip(units, unit_names):
@@ -284,9 +326,7 @@ def render_alert(
         status = entry.get("status") if entry.get("status") in STATUS_META else None
         unit_status.append((shown, status, (entry.get("note") or "").strip()))
 
-    actor_role = ROLE_LABELS.get(actor.get("role"), "")
-    who = _one_line(actor.get("displayName") or actor.get("email") or "Someone")
-    who_line = f"{'Added' if added else 'Updated'} by {who}{f' ({actor_role})' if actor_role else ''} · {format_when(when)}"
+    who_line = f"{'Added' if added else 'Updated'} by {who_with_role} · {format_when(when)}"
     link = regulation_link(app_base_url, reg.get("id", ""))
     settings_link = alert_settings_link(app_base_url)
     event = "added" if added else "updated"
@@ -341,7 +381,8 @@ If the button doesn&rsquo;t work, open: <a href="{_e(link)}" style="color:{TEAL}
 <div style="border-top:1px solid #E2E8F0;padding-top:16px;font-size:12px;line-height:18px;color:#64748B;">
 Sent to every user at {_e(tenant_name)} with email alerts on, when a regulation is {event}. Regulator alerts are sent by email only.<br>
 Don&rsquo;t want these emails? <a href="{_e(settings_link)}" style="color:{TEAL};">Turn off email alerts</a> in Regulator (you can turn them back on at any time).<br>
-This is an automated message &mdash; replies are not monitored.
+This is an automated message &mdash; replies are not monitored.<br>
+Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
 </div></td></tr>
 </table></td></tr></table>
 </body></html>"""
@@ -355,7 +396,7 @@ This is an automated message &mdash; replies are not monitored.
         lines += [f"- {f}: {_one_line(b)} -> {_one_line(a)}" for f, b, a in changes]
         lines.append("")
     lines.append("Details:")
-    lines += [f"- {k}: {_one_line(v)}" for k, v, _ in fields]
+    lines += [f"- {k}: {'; '.join(v) if isinstance(v, list) else _one_line(v)}" for k, v, _ in fields]
     lines += ["", "Status by Business Unit (set by people, never by AI):"]
     lines += [
         f"- {shown}: {STATUS_META[status][0]}" + (f" - {_one_line(note)}" if note else "")
@@ -368,6 +409,7 @@ This is an automated message &mdash; replies are not monitored.
         f"Sent to every user at {tenant_name} with email alerts on, when a regulation is {event}.",
         f"Turn off email alerts: {settings_link}",
         "This is an automated message - replies are not monitored.",
+        f"Record ID: {record_id}",
     ]
     return {"subject": subject, "html": html_body, "text": "\n".join(lines)}
 

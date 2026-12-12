@@ -1,0 +1,30 @@
+Subject: [Regulator] Updated: 46 CFR 123.12 — notes changed
+
+REGULATION UPDATED
+
+46 CFR 123.12
+Updated by Mr Handyy (Admin) · 10 Dec 2026, 08:21 UTC
+
+What changed:
+- Notes: (earlier notes - sample) -> None
+
+Details:
+- Changed by: Mr Handyy (Admin)
+- Abbreviated title: None
+- Due date: 28 Oct 2026
+- Domain: Testing Other
+- Country: France
+- Region: Europe
+- Business units: Test BU (BU5)
+- Documents: Regulator-Meeting-Minutes-2026-10-24.docx
+- Notes: None
+
+Status by Business Unit (set by people, never by AI):
+- Test BU (BU5): Not set
+
+View in Regulator: http://localhost:5173/dashboard?reg=JPkH2U6BczQ5eMpdXsLl
+
+Sent to every user at Test Tenant Inc. with email alerts on, when a regulation is updated.
+Turn off email alerts: http://localhost:5173/account/email-alerts
+This is an automated message - replies are not monitored.
+Record ID: JPkH2U6BczQ5eMpdXsLl

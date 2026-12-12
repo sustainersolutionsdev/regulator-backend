@@ -100,7 +100,7 @@ def make_reg(**over):
     reg = {
         "title": "EU Batteries Regulation (EU) 2023/1542 - Battery Passport (Art. 77)",
         "abbreviatedTitle": "EU Battery Passport", "dueDate": "2027-02-18", "domain": "Batteries",
-        "country": "European Union", "region": "Europe",
+        "countries": ["European Union"], "regions": ["Europe"], "states": [],  # v0.14.0: lists only
         "notes": "From 18 Feb 2027 industrial batteries above 2 kWh need a digital passport.",
         "businessUnitIds": ["BU2", "BU3"],
         "buStatuses": {
@@ -398,6 +398,8 @@ def test_facts_carry_the_lists_and_the_prompt_version_moved():
     assert summaries.PROMPT_VERSION == "t029-3"  # so every saved summary is written again
 
 
-def test_facts_for_an_unmigrated_record_are_converted():
-    f = summaries.build_facts(flagged(make_reg(region="CA", country="USA")), [], LABELS, PEOPLE)
-    assert f["regulation"]["regions"] == ["North America"] and f["regulation"]["states"] == ["California"]
+def test_facts_never_read_the_old_texts_v014():
+    """v0.14.0 (task 12): an old `region` / `country` text left on a record is not used."""
+    f = summaries.build_facts(flagged(make_reg(regions=[], states=[], countries=[], region="CA", country="USA")),
+                              [], LABELS, PEOPLE)
+    assert f["regulation"]["regions"] == [] and f["regulation"]["states"] == [] and f["regulation"]["countries"] == []

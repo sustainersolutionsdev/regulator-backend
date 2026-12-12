@@ -4,7 +4,8 @@ T065 - Business Unit activity, against the server (Srinivas, Oct 29).
   - PATCH /regulations/{id}/bu-status/{bu} records one activity entry per
     save: status change, note and the documents attached with it.
   - GET /regulations/{id}/activity: every role, newest first, with names.
-  - DELETE /regulations/{id}/activity/{entry}: your own note only, soft;
+  - DELETE /regulations/{id}/activity/{entry}: refused with 403 from v0.14.0
+    (DL-25, notes are add-only). Before that: your own note only, soft;
     never a status change or a document.
   - /me carries the person's name (T066).
 
@@ -138,31 +139,38 @@ def test_upload_without_save_still_shows_in_history():
     assert len(entries) == 1 and entries[0]["legacy"] and entries[0]["documents"][0]["key"] == doc["key"]
 
 
-def test_remove_own_note_softly_and_unit_falls_back_to_previous_note():
-    reg = create_regulation()
-    user = auth_header(*TENANT_A_USER)
-    save(reg["id"], "BU1", {"note": "First note"}, user)
-    save(reg["id"], "BU1", {"note": "Second note"}, user)
-    newest = activity(reg["id"], user, "BU1")[0]
-    assert newest["note"] == "Second note" and newest["canRemove"]
-
-    assert remove(reg["id"], newest["id"], user).status_code == 200
-    assert [e["note"] for e in activity(reg["id"], user, "BU1")] == ["First note"]
-    assert unit_note(reg["id"], "BU1") == "First note"
-    stored = (db.collection("tenants").document(TENANT_A_ID).collection("regulations").document(reg["id"])
-              .collection("activity").document(newest["id"]).get().to_dict())
-    assert stored["removed"] is True and stored["note"] == "Second note"  # kept on the server
-    assert remove(reg["id"], newest["id"], user).status_code == 404
-
-
-def test_cannot_remove_someone_elses_note_or_a_status_change():
+def test_nobody_can_remove_a_note_not_even_their_own():
+    """v0.14.0 (DL-25): notes are add-only; the DELETE route answers 403 for every role."""
     reg = create_regulation()
     admin, user = auth_header(*TENANT_A_ADMIN), auth_header(*TENANT_A_USER)
     save(reg["id"], "BU1", {"note": "Admin note"}, admin)
+    save(reg["id"], "BU1", {"note": "My note"}, user)
     save(reg["id"], "BU1", {"status": "compliant", "note": "Done"}, user)
     by_note = {e["note"]: e for e in activity(reg["id"], user, "BU1")}
-    assert remove(reg["id"], by_note["Admin note"]["id"], user).status_code == 403
-    assert remove(reg["id"], by_note["Done"]["id"], user).status_code == 400
+    assert all(e["canRemove"] is False for e in by_note.values())
+
+    for headers, note in ((user, "My note"), (user, "Admin note"), (admin, "Admin note"), (admin, "My note"),
+                          (user, "Done")):
+        resp = remove(reg["id"], by_note[note]["id"], headers)
+        assert resp.status_code == 403, resp.text
+        assert "can't be removed" in resp.json()["detail"]
+
+    assert [e["note"] for e in activity(reg["id"], user, "BU1")] == ["Done", "My note", "Admin note"]
+    assert unit_note(reg["id"], "BU1") == "Done"
+    stored = (db.collection("tenants").document(TENANT_A_ID).collection("regulations").document(reg["id"])
+              .collection("activity").document(by_note["My note"]["id"]).get().to_dict())
+    assert stored.get("removed") is False
+
+
+def test_note_removed_before_v014_stays_hidden():
+    reg = create_regulation()
+    user = auth_header(*TENANT_A_USER)
+    save(reg["id"], "BU1", {"note": "Kept"}, user)
+    save(reg["id"], "BU1", {"note": "Removed in v0.13.0"}, user)
+    gone = activity(reg["id"], user, "BU1")[0]
+    (db.collection("tenants").document(TENANT_A_ID).collection("regulations").document(reg["id"])
+     .collection("activity").document(gone["id"]).update({"removed": True}))
+    assert [e["note"] for e in activity(reg["id"], user, "BU1")] == ["Kept"]
 
 
 def test_other_tenant_cannot_read_or_remove():

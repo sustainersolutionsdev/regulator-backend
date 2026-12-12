@@ -10,7 +10,9 @@ F = {"q": "", "domain": [], "bu": [], "country": [], "region": [], "dueFrom": ""
 
 
 def reg(rid, domain, country, due, statuses, explanation="secret explanation"):
-    return {"id": rid, "domain": domain, "country": country, "region": "", "dueDate": due,
+    # v0.14.0 (task 12): records carry the lists only.
+    return {"id": rid, "domain": domain, "countries": [country] if country else [], "regions": [], "states": [],
+            "dueDate": due,
             "businessUnitIds": list(statuses),
             "buStatuses": {bu: {"status": st, "explanation": explanation} for bu, st in statuses.items() if st}}
 
@@ -30,7 +32,7 @@ def test_quarter_of():
 
 def test_chart_data_counts_regulations_once_and_statuses_per_unit():
     d = cn.chart_data(REGS, F, UNITS)
-    assert d["totals"] == {"regulations": 3, "businessUnitStatuses": 4}
+    assert d["totals"] == {"regulations": 3, "regulationStatuses": 4}
     assert d["domain"][0] == {"label": "Batteries & EVs", "count": 2}
     assert {"label": "Not specified", "count": 1} in d["country"]
     assert d["bu"] == [{"label": "Data Centers", "count": 2}, {"label": "Printers", "count": 2}]
@@ -43,7 +45,7 @@ def test_chart_data_counts_regulations_once_and_statuses_per_unit():
 
 def test_business_unit_filter_counts_only_selected_units():
     d = cn.chart_data(REGS[:2], {**F, "bu": ["BU1"]}, UNITS)
-    assert d["totals"]["businessUnitStatuses"] == 2
+    assert d["totals"]["regulationStatuses"] == 2
     assert [g["label"] for g in d["grid"]] == ["Printers"]
 
 
@@ -101,19 +103,27 @@ def test_region_and_country_count_each_value_so_slices_can_exceed_the_total():
          "regions": ["North America", "Europe"], "states": ["California"]},
         {**reg("m2", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": ["France"], "regions": ["Europe"]},
         {**reg("m3", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": [], "regions": []},
-        {**reg("m4", "Batteries", "", "2026-01-01", {"BU1": None}), "region": "CA"},  # not migrated yet
+        {**reg("m4", "Batteries", "", "2026-01-01", {"BU1": None}), "region": "CA", "country": "USA"},  # old texts: ignored
     ]
     d = cn.chart_data(regs, F, UNITS)
     assert d["totals"]["regulations"] == 4
-    assert d["region"] == [{"label": "Europe", "count": 2}, {"label": "North America", "count": 2},
-                           {"label": "Not specified", "count": 1}]
+    assert d["region"] == [{"label": "Europe", "count": 2}, {"label": "Not specified", "count": 2},
+                           {"label": "North America", "count": 1}]
     assert sum(r["count"] for r in d["region"]) == 5  # more than the 4 regulations
     assert {"label": "CA", "count": 1} not in d["region"]
-    assert {"label": "USA", "count": 2} in d["country"]  # m1, and m4 (a state adds the USA)
+    assert {"label": "USA", "count": 1} in d["country"]  # m1 only (v0.14.0: m4's old text is not read)
 
 
 def test_prompt_explains_the_multi_counting():
-    assert cn.PROMPT_VERSION == "t076-2"
+    assert cn.PROMPT_VERSION == "t076-3"
     assert "counted once for each of its regions or countries" in cn.SYSTEM_PROMPT
     text = cn.user_prompt(cn.chart_data(REGS, F, UNITS), "all regulations")
     assert "a regulation with several regions counts in each" in text
+
+
+def test_notes_say_regulation_statuses_v014():
+    """v0.14.0 (task 9b): "regulation statuses", never "Business Unit statuses"."""
+    assert '"regulation statuses"' in cn.SYSTEM_PROMPT
+    assert "6 regulation statuses marked as Not set" in cn.SYSTEM_PROMPT
+    prompt = cn.user_prompt(cn.chart_data(REGS, F, UNITS), "all")
+    assert "Business Unit statuses" not in prompt and "regulation statuses" in prompt

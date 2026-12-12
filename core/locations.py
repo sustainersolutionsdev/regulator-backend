@@ -14,10 +14,14 @@ Stored and sent as `regions`, `states` and `countries` (lists of text). An
 "Other" region is stored as its typed name: any entry that is not one of
 the five continents is an Other region.
 
-Records written before v0.13.0 have `region` and `country` (single texts).
-tools/migrate_regions_v013.py converts them; until a record is converted,
-the *_of() readers below convert on the fly with the same mapping, so a
-state such as California never shows as a region.
+Records written before v0.13.0 had `region` and `country` (single texts).
+tools/migrate_regions_v013.py converted them, and v0.14.0 (task 12)
+removes the old texts: tools/cleanup_locations_v014.py deletes them from
+the records, the API no longer accepts them, and the *_of() readers below
+read only the lists (a record with no lists has no locations). The
+conversion of an old record (legacy_locations) lives on only inside the
+migration tool. map_legacy_region / map_legacy_country stay here: they
+read a typed text such as "EU" or "CA", which the AI classifier also uses.
 
 Pure functions: no Firestore, so tests need nothing.
 
@@ -327,40 +331,25 @@ def map_legacy_country(text) -> tuple[list[str], list[str]]:
     return unique(countries), unmatched
 
 
-def legacy_locations(reg: dict) -> dict:
-    """
-    {regions, states, countries, unmatchedCountries} for a record that still
-    has `region` / `country` texts. A state found in the region also puts the
-    USA in the countries, so the State field shows it.
-    """
-    regions, states = map_legacy_region(reg.get("region"))
-    countries, unmatched = map_legacy_country(reg.get("country"))
-    if states and USA not in countries:
-        countries = [*countries, USA]
-    return {"regions": regions, "states": states, "countries": countries, "unmatchedCountries": unmatched}
+def _list(value) -> list[str]:
+    return unique(value) if isinstance(value, list) else []
 
 
-def _has_lists(reg: dict) -> bool:
-    return any(isinstance(reg.get(k), list) for k in ("regions", "states", "countries"))
-
-
+# v0.14.0 (task 12): the lists only; the old `region` / `country` texts are never read.
 def regions_of(reg: dict) -> list[str]:
-    return unique(reg.get("regions") or []) if _has_lists(reg) else legacy_locations(reg)["regions"]
+    return _list(reg.get("regions"))
 
 
 def states_of(reg: dict) -> list[str]:
-    return unique(reg.get("states") or []) if _has_lists(reg) else legacy_locations(reg)["states"]
+    return _list(reg.get("states"))
 
 
 def countries_of(reg: dict) -> list[str]:
-    return unique(reg.get("countries") or []) if _has_lists(reg) else legacy_locations(reg)["countries"]
+    return _list(reg.get("countries"))
 
 
 def locations_of(reg: dict) -> dict:
-    if _has_lists(reg):
-        return {"regions": regions_of(reg), "states": states_of(reg), "countries": countries_of(reg)}
-    found = legacy_locations(reg)
-    return {k: found[k] for k in ("regions", "states", "countries")}
+    return {"regions": regions_of(reg), "states": states_of(reg), "countries": countries_of(reg)}
 
 
 GETTERS = {"regions": regions_of, "states": states_of, "countries": countries_of}
@@ -368,24 +357,14 @@ GETTERS = {"regions": regions_of, "states": states_of, "countries": countries_of
 
 def from_request(data: dict) -> tuple[dict, list[str]]:
     """
-    The location lists from an API payload. Takes `regions`, `states` and
-    `countries`; a caller still sending the old single `region` / `country`
-    texts (the v0.12 web app, for the few minutes between the backend and
-    frontend deploys) gets them converted with the migration's mapping.
-    The old keys are removed from `data`.
+    The location lists from an API payload: `regions`, `states` and
+    `countries`. v0.14.0 (task 12): the old single `region` / `country`
+    texts are no longer accepted (the request models don't have them, so
+    they are ignored like any unknown field); any left in `data` are dropped.
     """
-    legacy_region = data.pop("region", None)
-    legacy_country = data.pop("country", None)
-    regions, states, countries = data.get("regions"), data.get("states"), data.get("countries")
-    legacy_state = False
-    if regions is None and states is None and legacy_region not in (None, ""):
-        regions, states = map_legacy_region(legacy_region)
-        legacy_state = bool(states)
-    if countries is None and legacy_country not in (None, ""):
-        countries = map_legacy_country(legacy_country)[0]
-    if legacy_state and USA not in [country_name(c) or c for c in (countries or [])]:
-        countries = [*(countries or []), USA]
-    return normalise(regions, states, countries)
+    data.pop("region", None)
+    data.pop("country", None)
+    return normalise(data.get("regions"), data.get("states"), data.get("countries"))
 
 
 def joined(values, empty: str = "Not specified") -> str:
