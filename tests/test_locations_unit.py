@@ -66,22 +66,22 @@ def test_map_legacy_country(old, countries, unmatched):
     assert L.map_legacy_country(old) == (countries, unmatched)
 
 
-def test_a_state_in_the_old_region_adds_the_usa():
-    got = L.legacy_locations({"region": "CA", "country": ""})
-    assert got == {"regions": ["North America"], "states": ["California"], "countries": ["USA"], "unmatchedCountries": []}
-    got = L.legacy_locations({"region": "NM", "country": "Mexico"})
-    assert got["countries"] == ["Mexico", "USA"]
+# (legacy_locations, the whole-record conversion, moved to the migration tool
+#  in v0.14.0: tests/test_migrate_regions_v013.py.)
 
 
 # --- Readers ---------------------------------------------------------------------------
 
-def test_readers_prefer_lists_and_convert_old_records():
-    new = {"regions": ["Europe"], "states": [], "countries": ["France"], "region": "CA", "country": "USA"}
+def test_readers_read_the_lists_only_v014():
+    """v0.14.0 (task 12): the old `region` / `country` texts are never read."""
+    new = {"regions": ["Europe", "Europe"], "states": [], "countries": ["France"], "region": "CA", "country": "USA"}
     assert L.locations_of(new) == {"regions": ["Europe"], "states": [], "countries": ["France"]}
     old = {"region": "CA", "country": "USA"}
-    assert L.locations_of(old) == {"regions": ["North America"], "states": ["California"], "countries": ["USA"]}
-    assert L.regions_of(old) == ["North America"] and "CA" not in L.regions_of(old)
+    assert L.locations_of(old) == {"regions": [], "states": [], "countries": []}
+    assert L.regions_of(old) == [] and L.countries_of(old) == [] and L.states_of(old) == []
     assert L.locations_of({}) == {"regions": [], "states": [], "countries": []}
+    assert L.regions_of({"regions": "Europe"}) == []  # not a list: nothing
+    assert not hasattr(L, "legacy_locations") and not hasattr(L, "_has_lists")
 
 
 # --- Lists from the API -----------------------------------------------------------------
@@ -113,13 +113,14 @@ def test_unknown_country_is_kept_as_typed():
     assert got["countries"] == ["Atlantis"] and errors == []
 
 
-def test_from_request_converts_the_old_single_texts():
+def test_from_request_ignores_the_old_single_texts_v014():
+    """v0.14.0 (task 12): `region` / `country` are no longer accepted."""
     data = {"region": "NM", "country": "Canada", "title": "x"}
     got, errors = L.from_request(data)
-    assert got == {"regions": ["North America"], "states": ["New Mexico"], "countries": ["Canada", "USA"]}
+    assert got == {"regions": [], "states": [], "countries": []}
     assert errors == [] and "region" not in data and "country" not in data
     got, _ = L.from_request({"regions": ["Asia"], "region": "CA", "countries": None, "country": "Japan"})
-    assert got == {"regions": ["Asia"], "states": [], "countries": ["Japan"]}
+    assert got == {"regions": ["Asia"], "states": [], "countries": []}
 
 
 # --- PATCH /regulations/{id}: merging what was sent with the record ----------------------
@@ -145,21 +146,19 @@ def test_patch_keeps_unsent_lists_and_clears_states_without_the_usa():
     assert out["regions"] == [] and out["states"] == ["California"]
 
 
-def test_patch_on_an_unmigrated_record_converts_it():
-    out, _ = _patch({"regions": ["North America", "Europe"]}, {"region": "CA", "country": "USA"})
-    assert out == {"regions": ["North America", "Europe"], "states": ["California"], "countries": ["USA"]}
-
-
-def test_patch_from_the_old_web_app():
-    current = {"regions": ["Europe"], "states": [], "countries": ["France"]}
-    out, _ = _patch({"region": "NM"}, current)
-    assert out == {"regions": ["North America"], "states": ["New Mexico"], "countries": ["France", "USA"]}
-    out, _ = _patch({"region": ""}, current)
-    assert out["regions"] == [] and out["countries"] == ["France"]
+def test_patch_ignores_the_old_texts_v014():
+    """v0.14.0 (task 12): the old web app's `region` / `country` change nothing."""
+    current = {"regions": ["Europe"], "states": [], "countries": ["France"], "region": "CA", "country": "USA"}
+    assert _patch({"region": "NM", "country": "Canada"}, current) == ({}, [])
+    out, _ = _patch({"regions": ["Asia"], "region": "NM"}, current)
+    assert out == {"regions": ["Asia"], "states": [], "countries": ["France"]}
 
 
 def test_api_responses_carry_lists_and_never_the_old_texts():
     from core.regulation_routes import with_document_flags
-    out = with_document_flags({"id": "r1", "region": "CA", "country": "USA", "documents": []})
-    assert (out["regions"], out["states"], out["countries"]) == (["North America"], ["California"], ["USA"])
+    out = with_document_flags({"id": "r1", "regions": ["Europe"], "states": [], "countries": ["France"],
+                               "region": "CA", "country": "USA", "documents": []})
+    assert (out["regions"], out["states"], out["countries"]) == (["Europe"], [], ["France"])
     assert "region" not in out and "country" not in out
+    bare = with_document_flags({"id": "r2", "region": "CA", "country": "USA", "documents": []})
+    assert (bare["regions"], bare["states"], bare["countries"]) == ([], [], [])  # v0.14.0: never converted

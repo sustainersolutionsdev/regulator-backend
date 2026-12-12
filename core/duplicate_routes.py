@@ -53,12 +53,10 @@ class DuplicateCheckRequest(BaseModel):
     abbreviated_title: str = ""
     due_date: str = ""
     domain: str = ""
-    # v0.13.0: lists; the v0.12 single texts are still accepted (deploy gap).
+    # v0.13.0: lists. v0.14.0 (task 12): the old single texts are gone.
     countries: Optional[list[str]] = None
     regions: Optional[list[str]] = None
     states: Optional[list[str]] = None
-    country: Optional[str] = None
-    region: Optional[str] = None
     notes: str = ""
     business_unit_ids: list[str] = []
 

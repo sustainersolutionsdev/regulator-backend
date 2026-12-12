@@ -105,15 +105,18 @@ def test_bad_location_lists_return_400_v013():
         assert any(message in e for e in resp.json()["detail"])
 
 
-def test_old_single_texts_are_still_accepted_v013():
-    """The v0.12 web app, for the minutes between the backend and frontend deploys."""
+def test_old_single_texts_are_no_longer_accepted_v014():
+    """v0.14.0 (task 12): `country` / `region` are ignored, and never stored."""
     headers = auth_header(*TENANT_A_ADMIN)
     payload = {k: v for k, v in minimal_valid_payload().items() if k not in ("countries", "regions", "states")}
     payload.update(country="US", region="CA")
     resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert (body["regions"], body["states"], body["countries"]) == (["North America"], ["California"], ["USA"])
+    assert (body["regions"], body["states"], body["countries"]) == ([], [], [])
+    assert "region" not in body and "country" not in body
+    stored = db.collection("tenants").document("test-tenant-001").collection("regulations").document(body["id"]).get().to_dict()
+    assert "region" not in stored and "country" not in stored
 
 
 def test_minimal_payload_with_only_required_fields_succeeds():

@@ -4,8 +4,9 @@ single `region` and `country` texts into the `regions`, `states` and
 `countries` lists (decision register v1.9, note on DL-14; November feedback
 7, 16b, 19, 21, 25b, 27a).
 
-Mapping (core/locations.py, the same code the server uses to read a record
-that is not converted yet):
+Mapping (core/locations.py map_legacy_region / map_legacy_country; until
+v0.14.0 the server also used it to read a record not converted yet - from
+v0.14.0 that conversion, legacy_locations, lives only here):
   region   APJ, Asia -> Asia
            EU, EMEA, Europe, UK -> Europe
            North America -> North America
@@ -56,7 +57,21 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
 
-from core.locations import legacy_locations  # noqa: E402
+from core.locations import USA, map_legacy_country, map_legacy_region  # noqa: E402
+
+
+def legacy_locations(reg: dict) -> dict:
+    """
+    {regions, states, countries, unmatchedCountries} for a record that still
+    has `region` / `country` texts. A state found in the region also puts the
+    USA in the countries, so the State field shows it.
+    (In core/locations.py until v0.14.0, task 12; kept here for this tool.)
+    """
+    regions, states = map_legacy_region(reg.get("region"))
+    countries, unmatched = map_legacy_country(reg.get("country"))
+    if states and USA not in countries:
+        countries = [*countries, USA]
+    return {"regions": regions, "states": states, "countries": countries, "unmatchedCountries": unmatched}
 
 ALLOWED_PROJECT = "regulator-dev"
 ALLOWED_TENANTS = ("sustainer-demo", "test-tenant-001", "test-tenant-002")

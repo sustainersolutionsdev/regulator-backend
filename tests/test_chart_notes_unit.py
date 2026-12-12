@@ -10,7 +10,9 @@ F = {"q": "", "domain": [], "bu": [], "country": [], "region": [], "dueFrom": ""
 
 
 def reg(rid, domain, country, due, statuses, explanation="secret explanation"):
-    return {"id": rid, "domain": domain, "country": country, "region": "", "dueDate": due,
+    # v0.14.0 (task 12): records carry the lists only.
+    return {"id": rid, "domain": domain, "countries": [country] if country else [], "regions": [], "states": [],
+            "dueDate": due,
             "businessUnitIds": list(statuses),
             "buStatuses": {bu: {"status": st, "explanation": explanation} for bu, st in statuses.items() if st}}
 
@@ -101,15 +103,15 @@ def test_region_and_country_count_each_value_so_slices_can_exceed_the_total():
          "regions": ["North America", "Europe"], "states": ["California"]},
         {**reg("m2", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": ["France"], "regions": ["Europe"]},
         {**reg("m3", "Batteries", "", "2026-01-01", {"BU1": None}), "countries": [], "regions": []},
-        {**reg("m4", "Batteries", "", "2026-01-01", {"BU1": None}), "region": "CA"},  # not migrated yet
+        {**reg("m4", "Batteries", "", "2026-01-01", {"BU1": None}), "region": "CA", "country": "USA"},  # old texts: ignored
     ]
     d = cn.chart_data(regs, F, UNITS)
     assert d["totals"]["regulations"] == 4
-    assert d["region"] == [{"label": "Europe", "count": 2}, {"label": "North America", "count": 2},
-                           {"label": "Not specified", "count": 1}]
+    assert d["region"] == [{"label": "Europe", "count": 2}, {"label": "Not specified", "count": 2},
+                           {"label": "North America", "count": 1}]
     assert sum(r["count"] for r in d["region"]) == 5  # more than the 4 regulations
     assert {"label": "CA", "count": 1} not in d["region"]
-    assert {"label": "USA", "count": 2} in d["country"]  # m1, and m4 (a state adds the USA)
+    assert {"label": "USA", "count": 1} in d["country"]  # m1 only (v0.14.0: m4's old text is not read)
 
 
 def test_prompt_explains_the_multi_counting():

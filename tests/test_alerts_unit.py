@@ -591,10 +591,11 @@ def test_email_shows_the_lists_and_state_only_with_the_usa():
     assert "- State:" not in msg["text"]
 
 
-def test_email_for_an_unmigrated_record_never_shows_a_state_as_region():
-    msg = render({"region": "CA", "country": ""})
-    assert "- Region: North America" in msg["text"] and "- State: California" in msg["text"]
-    assert "- Region: CA" not in msg["text"]
+def test_email_never_reads_the_old_region_text_v014():
+    """v0.14.0 (task 12): only the lists are read; an old `region` text is never shown."""
+    msg = render({"region": "CA", "country": "USA", "regions": [], "states": [], "countries": []})
+    assert "- Region: CA" not in msg["text"] and "California" not in msg["text"]
+    assert "- Region: Not specified" in msg["text"]
 
 
 def test_list_change_is_an_update_and_reordering_is_not():
@@ -604,11 +605,12 @@ def test_list_change_is_an_update_and_reordering_is_not():
     assert kind == "updated" and changes == [["regions", ["Europe", "Asia"], ["Europe", "Africa"]]]
 
 
-def test_unmigrated_record_compares_by_its_converted_lists():
-    before = {**ON, "region": "CA", "country": "USA"}
-    same = {"regions": ["North America"], "states": ["California"], "countries": ["USA"]}
-    assert plan_update_alert(before, same) == (None, [])
-    kind, changes = plan_update_alert(before, {**same, "states": ["California", "Nevada"]})
+def test_old_texts_left_on_a_record_change_nothing_v014():
+    """v0.14.0 (task 12): an old `region` / `country` text is never compared."""
+    lists = {"regions": ["North America"], "states": ["California"], "countries": ["USA"]}
+    before = {**ON, **lists, "region": "EU", "country": "France"}
+    assert plan_update_alert(before, dict(lists)) == (None, [])
+    kind, changes = plan_update_alert(before, {**lists, "states": ["California", "Nevada"]})
     assert changes == [["states", ["California"], ["California", "Nevada"]]]
 
 

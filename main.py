@@ -204,10 +204,8 @@ class AddRegulationRequest(BaseModel):
     countries: Optional[list[str]] = None
     regions: Optional[list[str]] = None
     states: Optional[list[str]] = None
-    # The v0.12 web app's single texts, accepted only for the minutes between
-    # the backend and frontend deploys and converted like the migration does.
-    country: Optional[str] = None
-    region: Optional[str] = None
+    # v0.14.0 (task 12): the v0.12 single `country` / `region` texts are no
+    # longer accepted (ignored if sent, like any unknown field).
     business_unit_ids: list[str]
     notes: Optional[str] = ""
     documents: Optional[list[DocumentMetadata]] = []
