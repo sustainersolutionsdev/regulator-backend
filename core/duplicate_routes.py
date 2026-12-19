@@ -135,6 +135,45 @@ def clean_related_ids(confirmed: list, requested: list, known: set) -> list[str]
     return [i for i in dict.fromkeys(ids) if i in known][:MAX_RELATED]
 
 
+def check_related_edit(reg_id: str, requested, regs: list[dict]) -> tuple[list[str], list[str]]:
+    """
+    v0.15.0 (v0.14.0 test note 6): the relatedTo an Admin/SME sets in the Edit
+    panel, so regulations added before v0.14.0 can be grouped too. Returns
+    (ids, errors). Pure.
+      - null or [] clears the links;
+      - each id once, in the order sent; the regulation itself is ignored;
+      - every id must be a live regulation of this company (`regs`);
+      - at most MAX_RELATED;
+      - no loop: a regulation can't be linked to one of its own later
+        versions (one whose chain of relatedTo leads back to it).
+    """
+    ids = [i for i in dict.fromkeys(str(x).strip() for x in (requested or [])) if i and i != reg_id]
+    by_id = {r["id"]: r for r in regs}
+    errors = []
+    unknown = [i for i in ids if i not in by_id]
+    if unknown:
+        errors.append("A related regulation was not found. It may have been removed; reload and try again.")
+    if len(ids) > MAX_RELATED:
+        errors.append(f"A regulation can be related to at most {MAX_RELATED} others.")
+
+    def leads_back(start: str) -> bool:
+        seen, todo = set(), [start]
+        while todo:
+            cur = todo.pop()
+            if cur == reg_id:
+                return True
+            if cur in seen or cur not in by_id:
+                continue
+            seen.add(cur)
+            todo.extend(by_id[cur].get("relatedTo") or [])
+        return False
+
+    looped = [by_id[i].get("abbreviatedTitle") or by_id[i].get("title") or i for i in ids if i in by_id and leads_back(i)]
+    if looped:
+        errors.append(f"This regulation can't be related to {', '.join(looped)}, which is already shown as a later version of it.")
+    return ids, errors
+
+
 def resolve_related_to(ctx: RequestContext, confirmed: list[str], requested: list | None) -> list[str]:
     """relatedTo for a new regulation (v0.14.0, task 4b); [] without a lookup when there is nothing to link."""
     if not confirmed and not requested:

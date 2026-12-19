@@ -164,6 +164,9 @@ class UpdateRegulationRequest(BaseModel):
     business_unit_ids: Optional[list[str]] = None
     notes: Optional[str] = None
     add_to_roadmap_dashboard: Optional[bool] = None
+    # v0.15.0 (v0.14.0 test note 6): the earlier regulations this one relates
+    # to, set in the Edit panel; null or [] clears them. No alert email.
+    related_to: Optional[list[str]] = None
 
 
 def _location_update(changes: dict, current: dict, errors: list) -> dict:
@@ -205,10 +208,17 @@ def update_regulation(
     if changes.get("due_date") and not DATE_RE.match(changes["due_date"].strip()):
         errors.append("'due_date' must be YYYY-MM-DD")
     location_update = _location_update(changes, current, errors)
+    related_update = {}
+    if "related_to" in changes:  # v0.15.0 (v0.14.0 test note 6)
+        from core.duplicate_routes import _existing, check_related_edit
+
+        related, related_errors = check_related_edit(reg_id, changes.pop("related_to"), _existing(ctx.tenant_id))
+        errors.extend(related_errors)
+        related_update["relatedTo"] = related
     if errors:
         raise HTTPException(status_code=400, detail=errors)
 
-    update = dict(location_update)
+    update = {**location_update, **related_update}
     for api_field, value in changes.items():
         if value is None:
             # Optional text fields sent as null are cleared to "".

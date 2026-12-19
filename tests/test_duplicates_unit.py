@@ -195,6 +195,39 @@ def test_resolve_related_to_reads_only_this_company(monkeypatch):
     assert len(calls) == 1  # nothing to link: no lookup
 
 
+# --- v0.15.0 (v0.14.0 test note 6): relatedTo set in the Edit panel -----------------
+
+LINKED = [
+    {"id": "orig", "title": "Vietnam chemical inventory regulation", "relatedTo": []},
+    {"id": "rev", "title": "Vietnam chemical inventory regulation 2026 revision", "relatedTo": ["orig"]},
+    {"id": "rev2", "title": "Second revision", "abbreviatedTitle": "VN rev 2", "relatedTo": ["rev"]},
+    {"id": "other", "title": "Ukraine REACH", "relatedTo": []},
+]
+
+
+def test_related_edit_keeps_known_ids_once_and_ignores_itself():
+    ids, errors = duplicate_routes.check_related_edit("rev", ["orig", " orig ", "rev", "other"], LINKED)
+    assert (ids, errors) == (["orig", "other"], [])
+    assert duplicate_routes.check_related_edit("rev", None, LINKED) == ([], [])
+    assert duplicate_routes.check_related_edit("rev", [], LINKED) == ([], [])
+
+
+def test_related_edit_refuses_unknown_and_too_many():
+    _, errors = duplicate_routes.check_related_edit("rev", ["orig", "gone"], LINKED)
+    assert errors and "not found" in errors[0]
+    many = [{"id": f"r{i}", "relatedTo": []} for i in range(12)]
+    _, errors = duplicate_routes.check_related_edit("x", [r["id"] for r in many], many)
+    assert any("at most" in e for e in errors)
+
+
+def test_related_edit_refuses_a_loop_through_later_versions():
+    _, errors = duplicate_routes.check_related_edit("orig", ["rev"], LINKED)  # rev already follows orig
+    assert errors and "later version" in errors[0]
+    _, errors = duplicate_routes.check_related_edit("orig", ["rev2"], LINKED)  # rev2 -> rev -> orig
+    assert errors and "VN rev 2" in errors[0]
+    assert duplicate_routes.check_related_edit("other", ["rev2"], LINKED) == (["rev2"], [])
+
+
 # --- v0.13.0: countries, regions and states are lists --------------------------------
 
 def test_prompt_sends_the_lists_for_new_and_existing():
