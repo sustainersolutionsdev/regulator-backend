@@ -9,6 +9,8 @@ from firebase_admin import credentials, auth, exceptions as firebase_exceptions
 from google.api_core import exceptions as google_exceptions
 from datetime import datetime, timezone
 from typing import Optional
+
+from core.people import claims_for, scope_fields
 import os
 import secrets
 from core.audit import write_with_audit
@@ -157,6 +159,9 @@ def _provision_user(
     title: str,
     notes: str,
     with_reset_link: bool,
+    all_business_units: bool = False,
+    domains: Optional[list] = None,
+    all_domains: bool = True,
 ) -> tuple[str, Optional[str]]:
     if role not in VALID_ROLES:
         raise ValueError(f"Invalid role '{role}'. Must be one of {VALID_ROLES}.")
@@ -167,9 +172,18 @@ def _provision_user(
 
     # Admin/SME are tenant-wide by definition (FR-0.4) - force full BU scope
     # regardless of what was passed in, so edit-scope can never drift from role.
-    if role in ("admin", "sme"):
+    # v0.15.0 (T085, DL-24): plus "All Business Units" (a User may have it too)
+    # and, for an SME, their domains or "All domains" (core/people.py).
+    known = set()
+    if role in ("admin", "sme") or all_business_units:
         bu_docs = _call("list Business Units", lambda: list(tenant_ref.collection("businessUnits").stream()))
-        business_unit_ids = [doc.id for doc in bu_docs]
+        known = {doc.id for doc in bu_docs}
+    else:
+        known = set(business_unit_ids or [])  # checked against the company's units by the route
+    scope, scope_errors = scope_fields(role, business_unit_ids, all_business_units, domains, all_domains, known)
+    if scope_errors:
+        raise ValueError(" ".join(scope_errors))
+    business_unit_ids = scope["businessUnitIds"]
 
     # 1. Create the Firebase Auth login.
     try:
@@ -181,11 +195,7 @@ def _provision_user(
     # no half-made account is left behind.
     try:
         # 2. Custom claims - what the FastAPI middleware reads.
-        _call("set role", auth.set_custom_user_claims, uid, {
-            "tenant_id": tenant_id,
-            "role": role,
-            "businessUnitIds": business_unit_ids,
-        })
+        _call("set role", auth.set_custom_user_claims, uid, claims_for(tenant_id, scope))
 
         # 3. Password link (before the directory record, so a failure here
         # never leaves a record behind).
@@ -195,8 +205,7 @@ def _provision_user(
         _call("save directory record", tenant_ref.collection("users").document(uid).set, {
             "email": email,
             "displayName": display_name or email,
-            "role": role,
-            "businessUnitIds": business_unit_ids,
+            **scope,  # role, businessUnitIds, allBusinessUnits, domains, allDomains
             "title": title,
             "notes": notes,
             "createdAt": datetime.now(timezone.utc),
@@ -242,32 +251,15 @@ def create_user(
     return uid
 
 
-def update_user_role(uid: str, tenant_id: str, new_role: str, business_unit_ids: list[str] = None) -> None:
+def apply_person_scope(tenant_id: str, uid: str, fields: dict) -> None:
     """
-    Updates a user's role/BU scope. Custom claims won't take effect
-    client-side until the user's ID token refreshes (next login or
-    forced refresh) - this is a known Firebase Auth behavior, not a bug.
+    v0.15.0 (T071): writes a person's new sign-in claims after their
+    directory record has been changed (core/user_routes.py, through
+    write_with_audit). Claims reach the person's screens when their sign-in
+    is renewed: at their next sign-in, or within an hour (brief R6).
     """
-    if new_role not in VALID_ROLES:
-        raise ValueError(f"Invalid role '{new_role}'. Must be one of {VALID_ROLES}.")
+    _call("set role", auth.set_custom_user_claims, uid, claims_for(tenant_id, fields))
 
-    if new_role in ("admin", "sme"):
-        tenant_ref = db.collection("tenants").document(tenant_id)
-        bu_docs = tenant_ref.collection("businessUnits").stream()
-        business_unit_ids = [doc.id for doc in bu_docs]
-
-    auth.set_custom_user_claims(uid, {
-        "tenant_id": tenant_id,
-        "role": new_role,
-        "businessUnitIds": business_unit_ids or [],
-    })
-
-    db.collection("tenants").document(tenant_id).collection("users").document(uid).update({
-        "role": new_role,
-        "businessUnitIds": business_unit_ids or [],
-    })
-
-    print(f"User '{uid}' updated to role={new_role}.")
 
 def _generate_temp_password() -> str:
     """
@@ -288,6 +280,9 @@ def create_user_and_get_reset_link(
     title: str = "",
     notes: str = "",
     with_reset_link: bool = True,
+    all_business_units: bool = False,
+    domains: Optional[list] = None,
+    all_domains: bool = True,
 ) -> tuple[str, Optional[str]]:
     """
     FR-0.4 entry point for the Add Users form. Accepts no password from
@@ -310,6 +305,7 @@ def create_user_and_get_reset_link(
         return _provision_user(
             email, _generate_temp_password(), tenant_id, role, business_unit_ids,
             display_name, title, notes, with_reset_link=with_reset_link,
+            all_business_units=all_business_units, domains=domains, all_domains=all_domains,
         )
     except (UserProvisioningError,) + TRANSIENT_ERRORS:
         # Also covers a dropped connection before the login was made

@@ -217,6 +217,16 @@ def test_handle_event_updated_passes_changes_as_tuples(monkeypatch):
     assert got["changes"] == [("title", "A", "B")]
 
 
+def test_handle_event_status_changed_v015(monkeypatch):
+    got = []
+    monkeypatch.setattr(alerts, "send_bu_status_alert", lambda *a, db=None: got.append(a))
+    event = {"type": "regulation.status_changed", "tenantId": "t1", "regulationId": "r1", "actorUid": "u1",
+             "buCode": "BU2", "before": None, "after": "compliant", "activityId": "act1"}
+    _, decoded = worker.decode_push(push_body(event))
+    assert worker.handle_event("m-15", decoded, db=FakeDb()) == "sent_status_changed"
+    assert got == [("t1", "r1", "u1", "BU2", None, "compliant", "act1")]
+
+
 def test_handle_event_resubscribe_looks_up_address(monkeypatch):
     calls = []
     monkeypatch.setattr(alerts, "resubscribe_at_provider", lambda email: calls.append(email) or "unblocked")

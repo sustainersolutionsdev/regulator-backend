@@ -1,0 +1,22 @@
+Subject: [Regulator] Status changed: 46 CFR 123.12 — Test BU: Pending → Action needed
+
+STATUS CHANGED
+
+46 CFR 123.12
+Changed by Mr Handyy (Admin) · 20 Dec 2026, 04:21 UTC
+
+Test BU (BU5): Pending -> Action needed
+
+Details:
+- Business unit: Test BU (BU5)
+- Due date: 28 Oct 2026
+- Domain: Testing Other
+- Note: Supplier test data is late; follow-up booked (sample note).
+Statuses are set by people on the Dashboard, never by AI.
+
+View in Regulator: http://localhost:5173/dashboard?reg=JPkH2U6BczQ5eMpdXsLl
+
+Sent to the people at Test Tenant Inc. who cover Test BU or this regulation's domain, with email alerts on. You are never sent your own changes.
+Turn off email alerts: http://localhost:5173/account/email-alerts
+This is an automated message - replies are not monitored.
+Record ID: JPkH2U6BczQ5eMpdXsLl

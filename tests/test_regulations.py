@@ -259,3 +259,28 @@ def test_related_to_is_stored_for_a_new_version_v014():
     patched = httpx.patch(f"{BASE_URL}/regulations/{new_id}", json={"notes": "edited"}, headers=headers, timeout=TIMEOUT)
     assert patched.status_code == 200, patched.text
     assert patched.json()["relatedTo"] == [original["id"]]
+
+
+def test_related_to_set_and_cleared_in_the_edit_panel_v015():
+    """v0.15.0 (v0.14.0 test note 6): link existing regulations; no loops; no alert fields touched."""
+    headers = auth_header(*TENANT_A_ADMIN)
+    post = lambda body: httpx.post(f"{BASE_URL}/regulations", json=body, headers=headers, timeout=TIMEOUT).json()  # noqa: E731
+    original, revision = post(minimal_valid_payload()), post(minimal_valid_payload())
+    patch = lambda rid, body: httpx.patch(f"{BASE_URL}/regulations/{rid}", json=body, headers=headers, timeout=TIMEOUT)  # noqa: E731
+
+    resp = patch(revision["id"], {"related_to": [original["id"]]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["relatedTo"] == [original["id"]]
+
+    loop = patch(original["id"], {"related_to": [revision["id"]]})
+    assert loop.status_code == 400 and "later version" in str(loop.json()["detail"])
+    unknown = patch(revision["id"], {"related_to": ["not-a-regulation"]})
+    assert unknown.status_code == 400
+
+    cleared = patch(revision["id"], {"related_to": None})
+    assert cleared.status_code == 200 and cleared.json()["relatedTo"] == []
+
+    user = auth_header(*TENANT_A_USER)
+    denied = httpx.patch(f"{BASE_URL}/regulations/{revision['id']}", json={"related_to": [original["id"]]},
+                         headers=user, timeout=TIMEOUT)
+    assert denied.status_code == 403

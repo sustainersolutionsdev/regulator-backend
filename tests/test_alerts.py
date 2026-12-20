@@ -251,3 +251,34 @@ def test_taking_off_the_dashboard_sends_nothing(admin):
     patch_regulation(admin, reg_id, {"add_to_roadmap_dashboard": False, "notes": "Taken off for T026"})
     time.sleep(5)
     assert entries_of_type(reg_id, "regulation_updated") == []
+
+
+# --- Status changed (v0.15.0, T072, DL-15 (6); brief R5) --------------------------
+
+def set_status(headers, reg_id, status, note="v0.15.0 status email test"):
+    r = httpx.patch(f"{BASE_URL}/regulations/{reg_id}/bu-status/BU1", json={"status": status, "note": note},
+                    headers=headers, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+
+def test_status_change_writes_one_status_entry_never_to_the_changer_v015(admin):
+    reg_id = create_regulation(admin)
+    set_status(admin, reg_id, "action_needed")
+    entries = wait_for_entry(reg_id, "bu_status_changed")
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["buCode"] == "BU1" and e["statusBefore"] is None and e["statusAfter"] == "action_needed"
+    assert uid_of(admin) not in e["recipientUids"]
+    assert "Status changed" in e["subject"] and "Action needed" in e["subject"]
+
+
+def test_same_status_again_or_a_note_only_sends_nothing_v015(admin):
+    reg_id = create_regulation(admin)
+    set_status(admin, reg_id, "pending")
+    assert len(wait_for_entry(reg_id, "bu_status_changed")) == 1
+    set_status(admin, reg_id, "pending", note="Only the note changed")
+    r = httpx.patch(f"{BASE_URL}/regulations/{reg_id}/bu-status/BU1", json={"note": "Note only"},
+                    headers=admin, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    time.sleep(5)
+    assert len(entries_of_type(reg_id, "bu_status_changed")) == 1

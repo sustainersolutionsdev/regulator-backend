@@ -61,6 +61,7 @@ def whoami(ctx: RequestContext = Depends(get_current_context)):
         "tenant_id": ctx.tenant_id,
         "role": ctx.role,
         "businessUnitIds": ctx.business_unit_ids,
+        "allBusinessUnits": ctx.all_business_units,  # v0.15.0 (T085)
         "displayName": person.get("displayName") or "",
         "email": person.get("email") or "",
     }
@@ -73,6 +74,11 @@ class AddUserRequest(BaseModel):
     role: str
     business_unit_ids: list[str] = []
     notes: Optional[str] = ""
+    # v0.15.0 (T085, DL-24): "All Business Units" (any role; always on for
+    # Admin/SME), and an SME's domains or "All domains" (the default).
+    all_business_units: bool = False
+    domains: list[str] = []
+    all_domains: bool = True
 
 
 @app.post("/users")
@@ -94,13 +100,18 @@ def add_user(
     if payload.role not in ("admin", "sme", "user"):
         raise HTTPException(status_code=400, detail=f"Invalid role '{payload.role}'.")
 
-    # FR-0.4: User role must carry at least one specific BU; Admin/SME
-    # get auto-scoped to all BUs by create_user() regardless of input.
-    if payload.role == "user" and not payload.business_unit_ids:
+    # FR-0.4: User role must carry at least one specific BU (v0.15.0: or All);
+    # Admin/SME get auto-scoped to all BUs by create_user() regardless of input.
+    if payload.role == "user" and not payload.business_unit_ids and not payload.all_business_units:
         raise HTTPException(
             status_code=400,
             detail="User role requires at least one Business Unit assignment.",
         )
+    if payload.role == "user" and payload.business_unit_ids and not payload.all_business_units:
+        known = {d.id for d in ctx.tenant_ref.collection("businessUnits").stream()}
+        unknown = [b for b in payload.business_unit_ids if b not in known]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown Business Unit: {', '.join(unknown)}.")
 
     try:
         uid, _ = create_user_and_get_reset_link(
@@ -112,6 +123,9 @@ def add_user(
             title=payload.title,
             notes=payload.notes,
             with_reset_link=False,  # T061: the invitation email carries the link
+            all_business_units=payload.all_business_units,
+            domains=payload.domains,
+            all_domains=payload.all_domains or not payload.domains,
         )
     except firebase_auth.EmailAlreadyExistsError:
         raise HTTPException(
