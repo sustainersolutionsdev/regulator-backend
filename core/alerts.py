@@ -217,6 +217,27 @@ def select_recipients(users: list, prefs: dict) -> tuple:
     return recipients, opted_out, no_email, removed
 
 
+def select_recipients_in_scope(users: list, prefs: dict, in_scope: Callable, exclude_uid: Optional[str] = None) -> tuple:
+    """
+    v0.15.0 (T085, DL-24 (2)): select_recipients, keeping only the people
+    `in_scope(person)` accepts (core/people.py: units, domains, Admins).
+    exclude_uid: never email this person (the one who changed a status, T072).
+    Returns (recipients, opted_out, no_email, removed, not_in_scope [uid]).
+    """
+    kept, not_in_scope = [], []
+    for u in users:
+        if u.get("hidden") or u.get("id") == exclude_uid:
+            if u.get("hidden"):
+                kept.append(u)  # reported as removed by select_recipients
+            continue
+        if in_scope(u):
+            kept.append(u)
+        else:
+            not_in_scope.append(u.get("id"))
+    recipients, opted_out, no_email, removed = select_recipients(kept, prefs)
+    return recipients, opted_out, no_email, removed, not_in_scope
+
+
 # --- Email content (template v1.1) ----------------------------------------------
 
 def _status_chip(status) -> str:
@@ -379,7 +400,7 @@ If the button doesn&rsquo;t work, open: <a href="{_e(link)}" style="color:{TEAL}
 </td></tr>
 <tr><td style="padding:20px 32px 28px 32px;">
 <div style="border-top:1px solid #E2E8F0;padding-top:16px;font-size:12px;line-height:18px;color:#64748B;">
-Sent to every user at {_e(tenant_name)} with email alerts on, when a regulation is {event}. Regulator alerts are sent by email only.<br>
+Sent to the people at {_e(tenant_name)} whose Business Units or domains include this regulation, with email alerts on, when a regulation is {event}. Regulator alerts are sent by email only.<br>
 Don&rsquo;t want these emails? <a href="{_e(settings_link)}" style="color:{TEAL};">Turn off email alerts</a> in Regulator (you can turn them back on at any time).<br>
 This is an automated message &mdash; replies are not monitored.<br>
 Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
@@ -406,7 +427,7 @@ Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
         "",
         f"View in Regulator: {link}",
         "",
-        f"Sent to every user at {tenant_name} with email alerts on, when a regulation is {event}.",
+        f"Sent to the people at {tenant_name} whose Business Units or domains include this regulation, with email alerts on, when a regulation is {event}.",
         f"Turn off email alerts: {settings_link}",
         "This is an automated message - replies are not monitored.",
         f"Record ID: {record_id}",
@@ -632,7 +653,10 @@ def _send_alert(kind: str, tenant_id: str, reg_id: str, actor_uid: str,
             return None
 
         tenant_name, bu_labels, users, prefs, actor = _tenant_context(tenant_ref, actor_uid)
-        recipients, opted_out, no_email, removed = select_recipients(users, prefs)
+        # v0.15.0 (T085, DL-24 (2)): only the people whose units or domains include it.
+        from core.people import in_alert_scope
+        recipients, opted_out, no_email, removed, not_in_scope = select_recipients_in_scope(
+            users, prefs, lambda u: in_alert_scope(u, reg))
         rows = [
             (FIELD_LABELS.get(field, field),
              format_change_value(field, before, bu_labels),
@@ -662,6 +686,7 @@ def _send_alert(kind: str, tenant_id: str, reg_id: str, actor_uid: str,
             "skippedOptedOut": opted_out,
             "skippedNoEmail": no_email,
             "skippedRemoved": removed,
+            "skippedNotInScope": not_in_scope,  # v0.15.0
             "skippedTestDomain": outcome["skipped_test_domain"],
             "providerMessageIds": outcome["message_ids"],
             "createdAt": now,
@@ -745,6 +770,198 @@ def schedule_regulation_updated_alert(background_tasks, tenant_id: str, reg_id: 
         _publish_or_fallback(background_tasks, event, send_regulation_updated_alert,
                              tenant_id, reg_id, actor_uid, changes)
     return kind
+
+
+# --- Status changed (v0.15.0, T072; DL-15 (6), DL-24 (2)) ---------------------------
+
+def status_name(status) -> str:
+    return STATUS_META.get(status, STATUS_META[None])[0]
+
+
+def render_status_alert(reg: dict, *, bu_code: str, before, after, note: str, document_names_added: list,
+                        tenant_name: str, bu_labels: dict, actor: dict, app_base_url: str,
+                        when: datetime) -> dict:
+    """
+    The "Status changed" email: one Business Unit's status on one regulation
+    went from `before` to `after` (status values, None = not set). Same look
+    as template v1.1. Returns {subject, html, text}; every value is escaped.
+    """
+    title = _one_line(reg.get("title"))
+    name = _one_line(reg.get("abbreviatedTitle")) or title
+    unit = _one_line(bu_labels.get(bu_code) or bu_code)
+    unit_shown = f"{unit} ({bu_code})" if bu_labels.get(bu_code) else bu_code
+    subject = _one_line(f"[Regulator] Status changed: {name} — {unit}: {status_name(before)} → {status_name(after)}")[:200]
+    actor_role = ROLE_LABELS.get(actor.get("role"), "")
+    who = _one_line(actor.get("displayName") or actor.get("email") or "Someone")
+    who_line = f"Changed by {who}{f' ({actor_role})' if actor_role else ''} · {format_when(when)}"
+    note = (note or "").strip()
+    docs = [_one_line(d) for d in (document_names_added or []) if _one_line(d)]
+    fields = [
+        ("Business unit", unit_shown, False),
+        ("Due date", format_due_date(reg.get("dueDate")), False),
+        ("Domain", reg.get("domain") or "Not specified", False),
+    ]
+    if note:
+        fields.append(("Note", note, False))
+    if docs:
+        fields.append(("Documents added", docs, False))
+    link = regulation_link(app_base_url, reg.get("id", ""))
+    settings_link = alert_settings_link(app_base_url)
+    record_id = reg.get("id", "")
+    label = "Status changed"
+    footer = (f"Sent to the people at {tenant_name} who cover {unit} or this regulation's domain, "
+              f"with email alerts on. You are never sent your own changes.")
+
+    html_body = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only"><title>{_e(subject)}</title></head>
+<body style="margin:0;padding:0;background:#EEF2F6;font-family:{FONT};">
+<div style="display:none;max-height:0;overflow:hidden;">{_e(unit)}: {_e(status_name(before))} to {_e(status_name(after))}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#EEF2F6;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;">
+<tr><td style="padding:24px 32px 16px 32px;border-bottom:1px solid #E2E8F0;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="width:6px;background:{TEAL};border-radius:3px;">&nbsp;</td>
+<td style="padding-left:12px;"><div style="font-size:22px;line-height:28px;font-weight:700;color:{NAVY};">Regulator</div>
+<div style="font-size:13px;line-height:18px;color:#475569;">by Sustainer &middot; {label}</div></td></tr></table>
+</td></tr>
+<tr><td style="padding:24px 32px 0 32px;">
+<div style="font-size:12px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:{TEAL};">{label}</div>
+<h1 style="margin:6px 0 2px 0;font-size:20px;line-height:26px;color:{NAVY};">{_e(name)}</h1>
+{f'<div style="font-size:15px;line-height:22px;color:#334155;">{_e(title)}</div>' if name != title else ''}
+<div style="font-size:13px;line-height:20px;color:#475569;padding-top:6px;">{_e(who_line)}</div>
+</td></tr>
+<tr><td style="padding:20px 32px 0 32px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;width:100%;">
+<tr><td style="padding:14px 16px;font-size:14px;color:{NAVY};">
+<div style="font-weight:600;padding-bottom:8px;">{_e(unit_shown)}</div>
+{_status_chip(before)}&nbsp;&nbsp;<span style="color:#475569;" aria-label="changed to">&rarr;</span>&nbsp;&nbsp;{_status_chip(after)}
+</td></tr></table>
+</td></tr>
+<tr><td style="padding:24px 32px 0 32px;">
+<h2 style="margin:0 0 8px 0;font-size:16px;line-height:22px;color:{NAVY};">Details</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{_field_rows(fields)}</table>
+<div style="font-size:13px;line-height:20px;color:#475569;padding-top:8px;">Statuses are set by people on the Dashboard, never by AI.</div>
+</td></tr>
+<tr><td style="padding:28px 32px 8px 32px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:{NAVY};border-radius:8px;">
+<a href="{_e(link)}" style="display:inline-block;padding:13px 28px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;">View in Regulator</a>
+</td></tr></table>
+<div style="font-size:12px;line-height:18px;color:#64748B;padding-top:8px;">Opens this regulation on the Dashboard. You may be asked to sign in.<br>
+If the button doesn&rsquo;t work, open: <a href="{_e(link)}" style="color:{TEAL};">{_e(link)}</a></div>
+</td></tr>
+<tr><td style="padding:20px 32px 28px 32px;">
+<div style="border-top:1px solid #E2E8F0;padding-top:16px;font-size:12px;line-height:18px;color:#64748B;">
+{_e(footer)} Regulator alerts are sent by email only.<br>
+Don&rsquo;t want these emails? <a href="{_e(settings_link)}" style="color:{TEAL};">Turn off email alerts</a> in Regulator (you can turn them back on at any time).<br>
+This is an automated message &mdash; replies are not monitored.<br>
+Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
+</div></td></tr>
+</table></td></tr></table>
+</body></html>"""
+
+    lines = [label.upper(), "", name]
+    if name != title:
+        lines.append(title)
+    lines += [who_line, "", f"{unit_shown}: {status_name(before)} -> {status_name(after)}", "", "Details:"]
+    lines += [f"- {k}: {'; '.join(v) if isinstance(v, list) else _one_line(v)}" for k, v, _ in fields]
+    lines += [
+        "Statuses are set by people on the Dashboard, never by AI.",
+        "",
+        f"View in Regulator: {link}",
+        "",
+        footer,
+        f"Turn off email alerts: {settings_link}",
+        "This is an automated message - replies are not monitored.",
+        f"Record ID: {record_id}",
+    ]
+    return {"subject": subject, "html": html_body, "text": "\n".join(lines)}
+
+
+def send_bu_status_alert(tenant_id: str, reg_id: str, actor_uid: str, bu_code: str, before, after,
+                         activity_id: Optional[str] = None, db=None, post=None) -> Optional[dict]:
+    """
+    T072: emails the people who cover that unit (its Users, named or All),
+    the SMEs whose domains include the regulation, and Admins; never the
+    person who changed it (DL-15 (6), DL-24 (2)). The note and documents
+    come from the activity entry saved with the change. Writes one Alerts
+    Log entry. Never raises.
+    """
+    alert_type = "bu_status_changed"
+    cfg = alert_settings()
+    if cfg["mode"] == "off" or before == after:
+        return None
+    try:
+        if db is None:
+            from core.deps import db
+        tenant_ref = db.collection("tenants").document(tenant_id)
+        reg_ref = tenant_ref.collection("regulations").document(reg_id)
+        snap = reg_ref.get()
+        if not snap.exists:
+            return None
+        reg = {"id": reg_id, **(snap.to_dict() or {})}
+        if reg.get("hidden") or reg.get("addToRoadmapDashboard") is not True:
+            return None  # DL-9
+        note, docs = "", []
+        if activity_id:
+            act = reg_ref.collection("activity").document(activity_id).get()
+            data = (act.to_dict() or {}) if act.exists else {}
+            note = data.get("note") or ""
+            docs = [d.get("fileName") or "" for d in data.get("documents") or []]
+
+        tenant_name, bu_labels, users, prefs, actor = _tenant_context(tenant_ref, actor_uid)
+        from core.people import in_status_alert_scope
+        recipients, opted_out, no_email, removed, not_in_scope = select_recipients_in_scope(
+            users, prefs, lambda u: in_status_alert_scope(u, reg, bu_code), exclude_uid=actor_uid)
+        now = datetime.now(timezone.utc)
+        message = render_status_alert(
+            reg, bu_code=bu_code, before=before, after=after, note=note, document_names_added=docs,
+            tenant_name=tenant_name, bu_labels=bu_labels, actor=actor, app_base_url=cfg["app_base_url"], when=now)
+        outcome = deliver(cfg, recipients, message, post=post)
+        entry = {
+            "type": alert_type,
+            "regulationId": reg_id,
+            "regulationTitle": reg.get("title", ""),
+            "buCode": bu_code,
+            "statusBefore": before,
+            "statusAfter": after,
+            "subject": message["subject"],
+            "triggeredBy": actor_uid,
+            "mode": cfg["mode"],
+            "status": outcome["status"],
+            "recipientUids": [r["uid"] for r in recipients],
+            "recipientCount": len(recipients),
+            "sentUids": outcome["sent"],
+            "sentCount": len(outcome["sent"]),
+            "failed": outcome["failed"],
+            "skippedOptedOut": opted_out,
+            "skippedNoEmail": no_email,
+            "skippedRemoved": removed,
+            "skippedNotInScope": not_in_scope,
+            "skippedTestDomain": outcome["skipped_test_domain"],
+            "providerMessageIds": outcome["message_ids"],
+            "createdAt": now,
+        }
+        tenant_ref.collection("alertsLog").document().set(entry)
+        print(f"[alert] {alert_type} {reg_id}/{bu_code}: {outcome['status']} ({len(outcome['sent'])} sent, mode={cfg['mode']})")
+        return entry
+    except Exception as e:  # noqa: BLE001 - an alert must never break anything else
+        logger.exception("Alert: %s for %s failed: %s", alert_type, reg_id, type(e).__name__)
+        return None
+
+
+def schedule_bu_status_alert(background_tasks, tenant_id: str, reg_id: str, actor_uid: str, bu_code: str,
+                             before, after, activity_id: Optional[str]) -> bool:
+    """T072 hand-off from POST /regulations/{id}/bu-status/{bu}. Only a change of
+    the status value sends an email (brief R5). Returns whether one was scheduled."""
+    if before == after:
+        return False
+    event = {"type": "regulation.status_changed", "tenantId": tenant_id, "regulationId": reg_id,
+             "actorUid": actor_uid, "buCode": bu_code, "before": before, "after": after, "activityId": activity_id}
+    _publish_or_fallback(background_tasks, event, send_bu_status_alert, tenant_id, reg_id, actor_uid,
+                         bu_code, before, after, activity_id)
+    return True
 
 
 # --- Turning alerts back on (T026) -------------------------------------------------

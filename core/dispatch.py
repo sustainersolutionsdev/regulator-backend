@@ -20,6 +20,8 @@ people up itself):
   {"type": "regulation.updated", "tenantId", "regulationId", "actorUid", "changes"}
   {"type": "alerts.resubscribe", "tenantId", "uid"}
   {"type": "user.invited",       "tenantId", "uid", "actorUid", "resend"}   (T061)
+  {"type": "regulation.status_changed", "tenantId", "regulationId", "actorUid",
+   "buCode", "before", "after", "activityId"}                         (v0.15.0, T072)
 """
 import json
 import logging

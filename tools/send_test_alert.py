@@ -16,6 +16,11 @@ v0.14.0 (task 5): for the sample sent with the release note -
     python tools\\send_test_alert.py --save sample-alert.html
     python tools\\send_test_alert.py --updated --save sample-update.html
 
+v0.15.0 (T072): --status        the "Status changed" email instead: the
+                     regulation's first unit, Pending -> Action needed, with
+                     a sample note
+    python tools\\send_test_alert.py --status --save sample-status.html
+
 Without --reg it uses the most recently added regulation on the Dashboard
 in test-tenant-001. Uses BREVO_API_KEY, ALERT_SENDER_EMAIL,
 ALERT_SENDER_NAME and APP_BASE_URL from .env; ALERTS_MODE is ignored here.
@@ -34,7 +39,8 @@ from datetime import datetime, timezone
 
 import requests
 
-from core.alerts import AlertSendError, _tenant_context, alert_settings, render_alert, send_one_brevo
+from core.alerts import (AlertSendError, _tenant_context, alert_settings, render_alert, render_status_alert,
+                         send_one_brevo)
 from core.deps import db
 
 TENANT = "test-tenant-001"
@@ -45,6 +51,7 @@ def main() -> int:
     parser.add_argument("--to", help="the one address to send to")
     parser.add_argument("--reg", help="regulation id (default: newest on the Dashboard)")
     parser.add_argument("--updated", action="store_true", help='the "Regulation updated" email (v0.14.0)')
+    parser.add_argument("--status", action="store_true", help='the "Status changed" email (v0.15.0)')
     parser.add_argument("--save", metavar="FILE", help="write the email to FILE (.html) and .txt; send nothing")
     args = parser.parse_args()
     if not args.to and not args.save:
@@ -79,10 +86,20 @@ def main() -> int:
     if args.updated:
         # A sample row only, to show the layout: the real email lists the real changes.
         changes = [("Notes", "(earlier notes - sample)", reg.get("notes") or "None")]
-    message = render_alert(
-        "updated" if args.updated else "added", reg, tenant_name=tenant_name, bu_labels=bu_labels,
-        actor=actor, app_base_url=cfg["app_base_url"], when=datetime.now(timezone.utc), changes=changes,
-    )
+    if args.status:
+        # Sample values, to show the layout: the real email has the real change.
+        bu_code = (reg.get("businessUnitIds") or sorted(bu_labels) or ["BU1"])[0]
+        message = render_status_alert(
+            reg, bu_code=bu_code, before="pending", after="action_needed",
+            note="Supplier test data is late; follow-up booked (sample note).", document_names_added=[],
+            tenant_name=tenant_name, bu_labels=bu_labels, actor=actor, app_base_url=cfg["app_base_url"],
+            when=datetime.now(timezone.utc),
+        )
+    else:
+        message = render_alert(
+            "updated" if args.updated else "added", reg, tenant_name=tenant_name, bu_labels=bu_labels,
+            actor=actor, app_base_url=cfg["app_base_url"], when=datetime.now(timezone.utc), changes=changes,
+        )
     if args.save:
         html_path = args.save if args.save.lower().endswith(".html") else args.save + ".html"
         text_path = html_path[:-5] + ".txt"

@@ -261,13 +261,14 @@ def parse_output(data, facts: dict, not_read: list[dict]) -> dict:
 
 
 def contacts_by_unit(users: dict, unit_codes: list[str]) -> dict:
-    """DL-8: the people to contact for a unit are the Users assigned to it."""
+    """DL-8: the people to contact for a unit are the Users assigned to it (v0.15.0: or to All)."""
+    from core.people import covers_unit
     out = {code: [] for code in unit_codes}
     for u in users.values():
         if u.get("hidden") or u.get("role") != "user":
             continue
-        for code in u.get("businessUnitIds") or []:
-            if code in out:
+        for code in out:
+            if covers_unit(u, code):
                 out[code].append({"name": u.get("displayName") or u.get("email") or "", "email": u.get("email") or ""})
     for code in out:
         out[code].sort(key=lambda p: p["name"].lower())

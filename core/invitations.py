@@ -31,15 +31,9 @@ ROLE_LABELS = {"admin": "Admin", "sme": "SME", "user": "User"}
 
 
 def _scope_text(person: dict, bu_labels: dict) -> str:
-    """Admin/SME cover every Business Unit (FR-0.4); a User gets their own list."""
-    if person.get("role") in ("admin", "sme"):
-        return "all Business Units"
-    names = [bu_labels.get(code) or code for code in (person.get("businessUnitIds") or [])]
-    if not names:
-        return "no Business Units yet"
-    if len(names) == 1:
-        return names[0]
-    return ", ".join(names[:-1]) + " and " + names[-1]
+    """Admin/SME cover every Business Unit (FR-0.4); a User gets their own list, or All (v0.15.0)."""
+    from core.people import unit_scope_text
+    return unit_scope_text(person, bu_labels)
 
 
 def render_invitation(person: dict, *, tenant_name: str, bu_labels: dict, actor: dict,

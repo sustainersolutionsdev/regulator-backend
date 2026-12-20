@@ -284,6 +284,7 @@ def update_bu_status(
     reg_id: str,
     bu_code: str,
     payload: BuStatusRequest,
+    background_tasks: BackgroundTasks,
     ctx: RequestContext = Depends(get_current_context),
 ):
     """
@@ -291,6 +292,8 @@ def update_bu_status(
     Admin/SME: any Business Unit. User: their own Business Unit(s) only,
     otherwise 403 "You are not permitted to edit Business Unit 'X'." which
     the Dashboard shows on screen (FR-0.2, FR-2.3).
+    v0.15.0 (T072): a change of the status value emails the people who
+    cover that unit or the regulation's domain, never the changer.
     """
     reg_ref, current = _get_live_regulation(ctx, reg_id)
     require_bu_write_access(bu_code, ctx)
@@ -339,6 +342,7 @@ def update_bu_status(
         new_status=changes.get("status"), note=note, documents=[unit_docs[k] for k in dict.fromkeys(doc_keys)],
     )
     also_set = []
+    activity_ref = None
     if activity is not None:
         activity_ref = reg_ref.collection("activity").document()
         also_set.append((activity_ref, activity))
@@ -352,6 +356,12 @@ def update_bu_status(
         audit_after={**data, "activity": activity} if activity is not None else None,
         also_set=also_set,
     )
+
+    if "status" in changes and changes["status"] != previous.get("status"):
+        from core.alerts import schedule_bu_status_alert
+        schedule_bu_status_alert(background_tasks, ctx.tenant_id, reg_id, ctx.uid, bu_code,
+                                 previous.get("status"), changes["status"],
+                                 activity_ref.id if activity_ref is not None else None)
 
     merged = dict(current.get("buStatuses") or {})
     merged[bu_code] = {**previous, **entry}

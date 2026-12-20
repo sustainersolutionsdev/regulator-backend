@@ -146,9 +146,11 @@ def tenant_store(reg_overrides=None, prefs=None):
         f"{t}/businessUnits/BU1": {"code": "BU1", "label": "Default"},
         f"{t}/businessUnits/BU2": {"code": "BU2", "label": "Printers"},
         f"{t}/users/u-admin": {"email": "priya@acme.example", "displayName": "Priya Shah", "role": "sme"},
-        f"{t}/users/u-user": {"email": "sam@acme.example", "displayName": "Sam Lee", "role": "user"},
+        f"{t}/users/u-user": {"email": "sam@acme.example", "displayName": "Sam Lee", "role": "user",
+                              "businessUnitIds": ["BU1"]},
         f"{t}/users/u-gone": {"email": "gone@acme.example", "displayName": "Left", "role": "user", "hidden": True},
-        f"{t}/users/u-test": {"email": "user@testtenant.com", "displayName": "Test", "role": "user"},
+        f"{t}/users/u-test": {"email": "user@testtenant.com", "displayName": "Test", "role": "user",
+                              "businessUnitIds": ["BU2"]},
         f"{t}/regulations/r1": reg,
         "tenants/t2/users/u-other": {"email": "other@tenantb.example", "displayName": "Other tenant", "role": "admin"},
     }
@@ -631,3 +633,127 @@ def test_updated_email_shows_the_list_change(monkeypatch):
                         {"status": "logged", "sent": [], "failed": [], "message_ids": [], "skipped_test_domain": []})
     send_regulation_updated_alert("t1", "r1", "u-admin", [["regions", ["Africa"], ["Europe"]]], db=FakeDb(store))
     assert sent and "- Region: Africa -> Europe (added Europe; removed Africa)" in sent[0]["text"]
+
+
+# --- v0.15.0: emails follow units and domains (T085, DL-24 (2)) -------------------------
+
+from core.alerts import (  # noqa: E402
+    render_status_alert,
+    schedule_bu_status_alert,
+    select_recipients_in_scope,
+    send_bu_status_alert,
+)
+from core.people import in_alert_scope  # noqa: E402
+
+
+def scoped_store():
+    store = tenant_store()
+    t = "tenants/t1"
+    store[f"{t}/users/u-chem"] = {"email": "chem@acme.example", "displayName": "Chem SME", "role": "sme",
+                                  "allDomains": False, "domains": ["Chemicals"]}
+    store[f"{t}/users/u-batt"] = {"email": "batt@acme.example", "displayName": "Batt SME", "role": "sme",
+                                  "allDomains": False, "domains": ["batteries"]}
+    store[f"{t}/users/u-bu3"] = {"email": "bu3@acme.example", "displayName": "Other unit", "role": "user",
+                                 "businessUnitIds": ["BU3"]}
+    store[f"{t}/users/u-allbu"] = {"email": "all@acme.example", "displayName": "All units", "role": "user",
+                                   "allBusinessUnits": True, "businessUnitIds": []}
+    store[f"{t}/users/u-boss"] = {"email": "boss@acme.example", "displayName": "Boss", "role": "admin"}
+    return store
+
+
+def test_scoped_selection_reports_who_was_left_out():
+    users = [{"id": "a", "email": "a@x.example", "role": "admin"},
+             {"id": "b", "email": "b@x.example", "role": "user", "businessUnitIds": ["BU9"]},
+             {"id": "c", "email": "c@x.example", "role": "user", "businessUnitIds": ["BU1"]},
+             {"id": "d", "email": "d@x.example", "role": "user", "hidden": True}]
+    reg = {"domain": "Batteries", "businessUnitIds": ["BU1"]}
+    rec, _, _, removed, out = select_recipients_in_scope(users, {}, lambda u: in_alert_scope(u, reg), exclude_uid="a")
+    assert [r["uid"] for r in rec] == ["c"] and out == ["b"] and removed == ["d"]
+
+
+def test_added_alert_follows_units_and_domains(monkeypatch):
+    store = scoped_store()
+    entry, post = run_alert(monkeypatch, store)
+    sent = sorted(c["json"]["to"][0]["email"] for c in post.calls)
+    # Admin, SME with "batteries", legacy SME (All), Users with BU1 or All; not Chemicals SME, not BU3.
+    assert sent == ["all@acme.example", "batt@acme.example", "boss@acme.example",
+                    "priya@acme.example", "sam@acme.example"]
+    assert sorted(entry["skippedNotInScope"]) == ["u-bu3", "u-chem"]
+    assert "whose Business Units or domains include this regulation" in post.calls[0]["json"]["htmlContent"]
+
+
+def status_message(**over):
+    args = dict(bu_code="BU2", before="pending", after="action_needed", note="Supplier data <late>",
+                document_names_added=["Audit.pdf"], tenant_name="Acme Devices",
+                bu_labels={"BU1": "Default", "BU2": "Printers"},
+                actor={"displayName": "Priya Shah", "role": "sme"}, app_base_url="http://localhost:5173", when=WHEN)
+    args.update(over)
+    reg = {"id": "r1", "title": "Regulation (EU) 2023/1542 on batteries", "abbreviatedTitle": "EU Battery Passport",
+           "dueDate": "2027-02-18", "domain": "Batteries"}
+    return render_status_alert(reg, **args)
+
+
+def test_status_email_subject_and_content():
+    msg = status_message()
+    assert msg["subject"] == "[Regulator] Status changed: EU Battery Passport — Printers: Pending → Action needed"
+    assert "Printers (BU2)" in msg["html"] and "Supplier data &lt;late&gt;" in msg["html"]
+    assert "Audit.pdf" in msg["html"] and "never by AI" in msg["html"]
+    assert "Changed by Priya Shah (SME)" in msg["text"]
+    assert "Printers (BU2): Pending -> Action needed" in msg["text"]
+    assert "You are never sent your own changes." in msg["text"]
+
+
+def test_status_email_from_not_set():
+    msg = status_message(before=None, after="compliant", note="", document_names_added=[])
+    assert "Not set → Compliant" in msg["subject"] and "Note" not in msg["text"]
+
+
+def run_status(monkeypatch, store, before="pending", after="action_needed", mode="send", activity=None):
+    monkeypatch.setenv("ALERTS_MODE", mode)
+    monkeypatch.setenv("BREVO_API_KEY", "test-key")
+    monkeypatch.setenv("ALERT_SENDER_EMAIL", "sender@example.com")
+    if activity is not None:
+        store["tenants/t1/regulations/r1/activity/act1"] = activity
+    post = FakePost()
+    entry = send_bu_status_alert("t1", "r1", "u-admin", "BU2", before, after, "act1" if activity else None,
+                                 db=FakeDb(store), post=post)
+    return entry, post
+
+
+def test_status_alert_goes_to_that_units_people_never_the_changer(monkeypatch):
+    store = scoped_store()
+    entry, post = run_status(monkeypatch, store, activity={"note": "Late supplier data",
+                                                           "documents": [{"fileName": "Audit.pdf"}]})
+    sent = sorted(c["json"]["to"][0]["email"] for c in post.calls)
+    # u-admin (Priya) made the change; Sam is BU1 only; u-test is BU2 but a test domain.
+    assert sent == ["all@acme.example", "batt@acme.example", "boss@acme.example"]
+    assert "u-user" in entry["skippedNotInScope"] and "u-admin" not in entry["recipientUids"]
+    assert entry["type"] == "bu_status_changed" and entry["buCode"] == "BU2"
+    assert entry["statusBefore"] == "pending" and entry["statusAfter"] == "action_needed"
+    assert "Late supplier data" in post.calls[0]["json"]["htmlContent"]
+    assert alert_logs(store)[0]["type"] == "bu_status_changed"
+
+
+def test_no_status_alert_without_a_change_or_off_the_dashboard(monkeypatch):
+    entry, post = run_status(monkeypatch, scoped_store(), before="action_needed", after="action_needed")
+    assert entry is None and post.calls == []
+    store = scoped_store()
+    store["tenants/t1/regulations/r1"]["addToRoadmapDashboard"] = False
+    entry, post = run_status(monkeypatch, store)
+    assert entry is None and post.calls == [] and alert_logs(store) == []
+
+
+def test_status_alert_schedule_only_on_a_change(monkeypatch):
+    monkeypatch.setenv("ALERTS_DISPATCH", "inline")
+
+    class Tasks:
+        def __init__(self):
+            self.added = []
+
+        def add_task(self, fn, *args):
+            self.added.append((fn, args))
+
+    tasks = Tasks()
+    assert schedule_bu_status_alert(tasks, "t1", "r1", "u1", "BU1", "pending", "pending", None) is False
+    assert schedule_bu_status_alert(tasks, "t1", "r1", "u1", "BU1", None, "compliant", "act9") is True
+    assert tasks.added == [(send_bu_status_alert, ("t1", "r1", "u1", "BU1", None, "compliant", "act9"))]

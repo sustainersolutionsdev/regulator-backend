@@ -14,11 +14,15 @@ class RequestContext:
     comes from the verified token - never from a client-supplied
     parameter - per TAD 6.1.
     """
-    def __init__(self, uid: str, tenant_id: str, role: str, business_unit_ids: list[str]):
+    def __init__(self, uid: str, tenant_id: str, role: str, business_unit_ids: list[str],
+                 all_business_units: bool = False):
         self.uid = uid
         self.tenant_id = tenant_id
         self.role = role
         self.business_unit_ids = business_unit_ids
+        # v0.15.0 (T085, DL-24): "All Business Units", which also covers units
+        # added later. Always true for Admin/SME (DL-2).
+        self.all_business_units = bool(all_business_units) or role in ("admin", "sme")
         self.tenant_ref = db.collection("tenants").document(tenant_id)
 
 
@@ -57,6 +61,7 @@ def get_current_context(authorization: Optional[str] = Header(None)) -> RequestC
         tenant_id=tenant_id,
         role=role,
         business_unit_ids=business_unit_ids,
+        all_business_units=decoded.get("allBusinessUnits") is True,
     )
 
 def require_bu_write_access(bu_code: str, ctx: RequestContext) -> None:
@@ -66,7 +71,7 @@ def require_bu_write_access(bu_code: str, ctx: RequestContext) -> None:
     Raises an explicit 403 with a clear body - never a silent no-op -
     so the frontend can render FR-0.2's required on-screen error message.
     """
-    if ctx.role in ("admin", "sme"):
+    if ctx.role in ("admin", "sme") or ctx.all_business_units:  # v0.15.0: a User with All
         return
     if bu_code not in ctx.business_unit_ids:
         raise HTTPException(

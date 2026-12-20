@@ -33,7 +33,8 @@ logger = logging.getLogger("alerts-worker")
 
 app = FastAPI(title="Regulator Alerts Worker", docs_url=None, redoc_url=None, openapi_url=None)
 
-KNOWN_TYPES = {"regulation.added", "regulation.updated", "alerts.resubscribe", "user.invited"}
+KNOWN_TYPES = {"regulation.added", "regulation.updated", "alerts.resubscribe", "user.invited",
+               "regulation.status_changed"}  # v0.15.0 (T072)
 
 
 def decode_push(envelope: dict) -> tuple[str, dict]:
@@ -90,6 +91,12 @@ def handle_event(message_id: str, event: dict, db=None) -> str:
     if kind == "regulation.added":
         alerts.send_regulation_added_alert(tenant_id, event["regulationId"], event.get("actorUid", ""), db=db)
         return "sent_added"
+    if kind == "regulation.status_changed":  # v0.15.0 (T072)
+        alerts.send_bu_status_alert(
+            tenant_id, event["regulationId"], event.get("actorUid", ""), event.get("buCode", ""),
+            event.get("before"), event.get("after"), event.get("activityId"), db=db,
+        )
+        return "sent_status_changed"
     alerts.send_regulation_updated_alert(
         tenant_id, event["regulationId"], event.get("actorUid", ""),
         [tuple(c) for c in (event.get("changes") or [])], db=db,
