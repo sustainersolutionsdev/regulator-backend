@@ -34,6 +34,7 @@ import json
 import re
 from datetime import datetime, timezone
 
+from core.generic import EVERYONE, GENERIC, units_of, with_generic
 from core.locations import countries_of, regions_of, states_of
 
 PROMPT_VERSION = "t029-3"  # v0.13.0: countries / regions / states lists
@@ -84,10 +85,13 @@ def build_facts(reg: dict, entries: list[dict], bu_labels: dict, people: dict) -
     entries    its activity entries (each with `id`)
     bu_labels  unit code -> name
     people     uid -> {displayName, email}
+    v0.16.0 (T068, brief G5): a Generic regulation has one unit, "Generic
+    (all Business Units)".
     """
+    bu_labels = with_generic(bu_labels)
     statuses = reg.get("buStatuses") or {}
     units = []
-    for code in reg.get("businessUnitIds") or []:
+    for code in units_of(reg):
         cur = statuses.get(code) or {}
         status = cur.get("status") if cur.get("status") in STATUS_WORDS else None
         notes = sorted(
@@ -110,7 +114,7 @@ def build_facts(reg: dict, entries: list[dict], bu_labels: dict, people: dict) -
     names = {u["code"]: u["name"] for u in units}
     documents = [
         {"key": d["key"], "fileName": d.get("fileName") or "document",
-         "scope": names.get(d.get("buCode"), d.get("buCode")) if d.get("buCode") else "Whole regulation"}
+         "scope": (names.get(d.get("buCode")) or bu_labels.get(d.get("buCode")) or d.get("buCode")) if d.get("buCode") else "Whole regulation"}
         for d in reg.get("documents") or [] if not d.get("hidden")
     ]
     return {
@@ -261,18 +265,27 @@ def parse_output(data, facts: dict, not_read: list[dict]) -> dict:
 
 
 def contacts_by_unit(users: dict, unit_codes: list[str]) -> dict:
-    """DL-8: the people to contact for a unit are the Users assigned to it (v0.15.0: or to All)."""
+    """
+    DL-8: the people to contact for a unit are the Users assigned to it
+    (v0.15.0: or to All). v0.16.0 (T068, G5): Generic lists nobody; see
+    contact_note.
+    """
     from core.people import covers_unit
     out = {code: [] for code in unit_codes}
     for u in users.values():
         if u.get("hidden") or u.get("role") != "user":
             continue
         for code in out:
-            if covers_unit(u, code):
+            if code != GENERIC and covers_unit(u, code):
                 out[code].append({"name": u.get("displayName") or u.get("email") or "", "email": u.get("email") or ""})
     for code in out:
         out[code].sort(key=lambda p: p["name"].lower())
     return out
+
+
+def contact_note(code: str) -> str:
+    """What to say in place of names: Generic is "everyone in the company" (G5)."""
+    return EVERYONE if code == GENERIC else ""
 
 
 def present(reg_id: str, stored: dict, contacts: dict, cached: bool) -> dict:
@@ -289,7 +302,7 @@ def present(reg_id: str, stored: dict, contacts: dict, cached: bool) -> dict:
         "short": summary["short"],
         "regulation": summary["regulation"],
         "documentsAndNotes": summary["documentsAndNotes"],
-        "units": [{**u, "contacts": contacts.get(u["code"], [])} for u in summary["units"]],
+        "units": [{**u, "contacts": contacts.get(u["code"], []), "contactNote": contact_note(u["code"])} for u in summary["units"]],
         "actionsNeeded": summary["actionsNeeded"],
         "documents": stored.get("documents") or {"read": [], "partlyRead": [], "notRead": []},
     }

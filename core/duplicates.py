@@ -232,7 +232,8 @@ def decide(entry: dict, cands: list[dict], verdicts: dict | None) -> dict:
             related.append(_view(c, WHY_TEXT[c["why"]]))
 
     new_units = set(entry.get("businessUnitIds") or entry.get("business_unit_ids") or [])
-    other_unit = any(d["businessUnitIds"] and not (new_units & set(d["businessUnitIds"])) for d in duplicates)
+    # v0.16.0 (T068): a new Generic regulation has no unit to add to the existing one.
+    other_unit = bool(new_units) and any(d["businessUnitIds"] and not (new_units & set(d["businessUnitIds"])) for d in duplicates)
     return {
         "likelyDuplicates": duplicates,
         "related": related,

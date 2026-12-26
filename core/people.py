@@ -16,17 +16,20 @@ covers:
 Domains decide emails only (brief R1): an SME still edits everything
 (DL-1, DL-2).
 
-Who gets an email (DL-24 (2); brief R2-R4):
+Who gets an email (DL-24 (2); v0.16.0 brief G3, which settles R4):
   - in_alert_scope(person, reg)          "New regulation" / "Regulation updated":
       Admin: always. SME: the regulation's domain is one of theirs.
-      User: one of the regulation's units is theirs, or the regulation has
-      no unit (Generic, until T068 decides).
+      User: one of the regulation's units is theirs, or the regulation is
+      Generic (no unit): every User.
   - in_status_alert_scope(person, reg, bu)   "Status changed" (T072):
-      Admin: always. SME: as above. User: they cover that unit.
+      Admin: always. SME: as above. User: they cover that unit; Generic is
+      covered by every User.
 """
 from __future__ import annotations
 
 import re
+
+from core.generic import GENERIC, units_of
 
 ROLES = ("admin", "sme", "user")
 MAX_DOMAINS = 50
@@ -55,7 +58,8 @@ def has_all_units(person: dict) -> bool:
 
 
 def covers_unit(person: dict, bu_code: str) -> bool:
-    return has_all_units(person) or bu_code in (person.get("businessUnitIds") or [])
+    """v0.16.0 (T068): everyone in the company covers Generic."""
+    return bu_code == GENERIC or has_all_units(person) or bu_code in (person.get("businessUnitIds") or [])
 
 
 def has_all_domains(person: dict) -> bool:
@@ -83,10 +87,7 @@ def in_alert_scope(person: dict, reg: dict) -> bool:
         return True
     if role == "sme":
         return covers_domain(person, reg.get("domain"))
-    units = reg.get("businessUnitIds") or []
-    if not units:
-        return True  # Generic (no unit): every User, until T068 decides (brief R4)
-    return any(covers_unit(person, bu) for bu in units)
+    return any(covers_unit(person, bu) for bu in units_of(reg))  # Generic: every User (G3)
 
 
 def in_status_alert_scope(person: dict, reg: dict, bu_code: str) -> bool:

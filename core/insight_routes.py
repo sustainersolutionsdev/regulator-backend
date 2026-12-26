@@ -2,9 +2,9 @@
 core/insight_routes.py - POST /insights/summary (T031; FR-4.5, FR-4.6) and
 POST /insights/chart-notes (T076: the AI notes under the Insights charts).
 
-The AI summary behind each "View summary" link in the Insights page's
-Compliance Overview: one status row (Compliant, Pending, Action needed,
-Not set) or "All" (the whole view, FR-4.6), for the page's filters.
+The "AI summary of what's in view" on the Roadmap, the Dashboard and Insights
+(v0.16.0, T086, DL-22; group "all", FR-4.6), for the page's filters. The
+per-status groups are accepted until v0.17.0 but no longer offered.
 
 Every role, own company only: regulations are read from the caller's own
 tenant (ctx.tenant_ref, from the verified token; NFR-1) and the filters are
@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from core import ai_client, chart_notes, insights
 from core.deps import RequestContext, get_current_context
 from core.regulation_routes import with_document_flags
-from core.summaries import contacts_by_unit
+from core.summaries import contact_note, contacts_by_unit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -69,6 +69,8 @@ def _present(group, f, kept, more, total, lines, stored, contacts, cached, ai_ge
                 "unit": e["unit"], "unitCode": e["unitCode"], "status": None if e["status"] == "not_set" else e["status"],
                 "statusLabel": e["statusLabel"], "text": by_id.get(e["id"], ""),
                 "contacts": contacts.get(e["unitCode"], []) if e["status"] in ("action_needed", "not_set") else [],
+                # v0.16.0 (T068, G5): Generic says "everyone in the company" instead of names.
+                "contactNote": contact_note(e["unitCode"]) if e["status"] in ("action_needed", "not_set") else "",
             }
             for e in kept
         ],
@@ -97,7 +99,7 @@ def insight_summary(payload: InsightSummaryRequest, ctx: RequestContext = Depend
     if not entries:
         label = insights.GROUP_LABELS[group]
         short = ("There are no regulations in this view." if group == "all"
-                 else f"No Business Unit statuses are {label} in this view.")
+                 else f"No regulation statuses are {label} in this view.")
         return _present(group, f, [], [], total, [], {"short": short}, contacts, cached=False, ai_generated=False)
 
     kept, more = insights.plan_budget(entries)

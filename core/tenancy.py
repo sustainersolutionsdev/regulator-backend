@@ -4,6 +4,7 @@ from google.cloud import firestore
 from core.config import GCP_PROJECT
 from datetime import datetime, timezone
 from core.audit import write_with_audit
+from core.generic import is_reserved_code
 
 from core.clients import db  # one shared client (core/clients.py)
 
@@ -32,9 +33,10 @@ def create_business_unit(tenant_id: str, bu_code: str, label: str) -> None:
     Adds a Business Unit under an existing tenant.
     BU codes are tenant-scoped only — never cross tenants (FR-0.2).
     """
+    if is_reserved_code(bu_code):  # v0.16.0 (T068): the code Generic regulations use
+        raise ValueError("The code 'GENERIC' is reserved for regulations with no Business Unit. Choose another code.")
+
     tenant_ref = db.collection("tenants").document(tenant_id)
-
-
     bu_ref = tenant_ref.collection("businessUnits").document(bu_code)
     if bu_ref.get().exists:
         raise ValueError(f"Business Unit '{bu_code}' already exists for tenant '{tenant_id}'.")
@@ -83,7 +85,6 @@ REGULATION_REQUIRED_FIELDS = [
     "title",
     "due_date",
     "domain",
-    "business_unit_ids",
 ]
 
 
@@ -98,6 +99,10 @@ def validate_regulation_payload(payload: dict) -> list[str]:
     for field in REGULATION_REQUIRED_FIELDS:
         if field not in payload or payload[field] in (None, "", []):
             errors.append(f"'{field}' is required")
+    # v0.16.0 (T068): an empty list is a Generic regulation; it must still be
+    # sent, so a caller can't make one by forgetting the field.
+    if payload.get("business_unit_ids") is None:
+        errors.append("'business_unit_ids' is required (send [] for a Generic regulation)")
     return errors
 
 

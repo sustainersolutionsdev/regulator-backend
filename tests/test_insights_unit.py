@@ -241,7 +241,7 @@ def test_contacts_only_for_red_and_not_set(api):
 def test_empty_row_needs_no_ai(api):
     body = post(api, "compliant", {"bu": ["BU3"]}).json()
     assert body["aiGenerated"] is False and body["counts"]["statuses"] == 0
-    assert body["short"] == "No Business Unit statuses are Compliant in this view." and api.calls == []
+    assert body["short"] == "No regulation statuses are Compliant in this view." and api.calls == []
 
 
 def test_server_applies_filters_and_never_reads_other_companies(api):
@@ -297,7 +297,7 @@ def test_state_filter_is_checked_and_labelled():
 
 def test_views_without_a_state_filter_keep_their_saved_summaries():
     f = insights.clean_filters({"region": ["Europe"]})
-    without_state = {k: v for k, v in f.items() if k != "state"}
+    without_state = {k: v for k, v in f.items() if k not in ("state", "status")}  # v0.16.0: nor Status
     raw = json.dumps({"f": without_state, "g": "all"}, sort_keys=True)
     import hashlib
     assert insights.filters_key(f, "all") == hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]

@@ -187,13 +187,13 @@ def test_required_fields_cannot_be_blanked():
     reg = create_regulation(headers)
     resp = httpx.patch(
         f"{BASE_URL}/regulations/{reg['id']}",
-        json={"title": "  ", "business_unit_ids": []},
+        json={"title": "  ", "domain": "", "business_unit_ids": None},  # v0.16.0: [] is allowed (Generic), null isn't
         headers=headers,
         timeout=TIMEOUT,
     )
     assert resp.status_code == 400
     detail = str(resp.json()["detail"])
-    assert "title" in detail and "business_unit_ids" in detail
+    assert "title" in detail and "domain" in detail and "business_unit_ids" in detail
 
 
 def test_bad_due_date_rejected():

@@ -69,6 +69,7 @@ REGULATION_TITLE_PREFIXES = (
     "T022 QC Regulation ",       # test_m2_qc_hardening.py
     "T015 Perf Regulation ",     # perf_seed_roadmap.py (NFR-4 load data)
     "T025 Alert Regulation ",    # test_alerts.py
+    "T068 Generic Regulation ",  # test_generic_regulations.py
 )
 BU_CODE_PREFIXES = ("BU-T006-TEST-",)                     # test_business_units.py
 BU_CODES_EXACT = {"BU-DUP-TEST", "BU-USER-ATTEMPT"}       # test_business_units.py

@@ -3,9 +3,12 @@ core/insights.py - the AI summaries on the Insights page (T031; FR-4.5,
 FR-4.6; DL-18 point 4, DL-19 point 3). Pure functions: no Firestore or
 Gemini, so tests need nothing.
 
-A summary covers one row of the Compliance Overview - Compliant, Pending,
-Action needed, Not set - or "All" (the summary of the whole view: FR-4.6),
-for the page's current filters.
+A summary covers the regulations in view (group "all"; FR-4.6) for the
+page's current filters. v0.16.0 (T086, DL-22): it opens from the Roadmap, the
+Dashboard and Insights, so the filters also take the Dashboard's `status`; the
+Roadmap sends its view window as dueFrom / dueTo. The old per-status groups
+(one row of the Compliance Overview) are no longer offered by the web app;
+they are accepted until v0.17.0 for pages still open from before.
 
   filter_regulations  the same filters as the page (utils/regulationFilters
                       in the web app), applied on the server to the company's
@@ -29,6 +32,7 @@ import hashlib
 import json
 import re
 
+from core.generic import units_of, with_generic
 from core.locations import GETTERS as LOCATION_GETTERS
 from core.summaries import DISCLAIMER, STATUS_WORDS, scrub, status_label  # noqa: F401  (one disclaimer, one set of words)
 
@@ -47,7 +51,7 @@ MAX_MORE_NAMES = 50
 MAX_TEXT = 500          # characters per explanation / note sent to the AI
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-MULTI = ("domain", "bu", "country", "region", "state")
+MULTI = ("status", "domain", "bu", "country", "region", "state")  # v0.16.0: status (the Dashboard's)
 # v0.13.0: filter key -> the regulation's list (a regulation matches when any
 # of its values is selected; one with none matches "Not specified").
 LIST_FILTERS = {"country": "countries", "region": "regions", "state": "states"}
@@ -58,9 +62,12 @@ class BadFilters(ValueError):
 
 
 def clean_filters(raw: dict | None) -> dict:
-    """The page's filters, checked and normalised (status is not a filter here)."""
+    """
+    The page's filters, checked and normalised. v0.16.0 (DL-22): `status` is
+    the Dashboard's Status filter: status values, or NOT_SET for "Not set".
+    """
     raw = raw or {}
-    out = {"q": "", "domain": [], "bu": [], "country": [], "region": [], "state": [], "dueFrom": "", "dueTo": "",
+    out = {"q": "", "status": [], "domain": [], "bu": [], "country": [], "region": [], "state": [], "dueFrom": "", "dueTo": "",
            "docs": ""}
     q = raw.get("q") or ""
     if not isinstance(q, str) or len(q) > 200:
@@ -99,8 +106,18 @@ def _match_any(selected: list, values: list) -> bool:
     return any(v in selected for v in values) if values else NOT_SET in selected
 
 
+def _units_in_scope(reg: dict, bu_filter: list) -> list[str]:
+    """v0.16.0 (T068): [GENERIC] for a regulation with no unit."""
+    return [u for u in units_of(reg) if not bu_filter or u in bu_filter]
+
+
 def filter_regulations(regs: list[dict], f: dict) -> list[dict]:
-    """regs: the company's regulations with document flags (with_document_flags)."""
+    """
+    regs: the company's regulations with document flags (with_document_flags).
+    Status, as on the Dashboard (utils/regulationFilters.js): a regulation
+    matches when any of its units has a selected status, counting only the
+    units in the Business Unit filter when that is set.
+    """
     q = f["q"].lower()
     out = []
     for r in regs:
@@ -115,7 +132,10 @@ def filter_regulations(regs: list[dict], f: dict) -> list[dict]:
             continue
         if not all(_match_any(f.get(key) or [], LOCATION_GETTERS[field](r)) for key, field in LIST_FILTERS.items()):
             continue
-        if f["bu"] and not any(code in (r.get("businessUnitIds") or []) for code in f["bu"]):
+        units = _units_in_scope(r, f["bu"])
+        if not units:
+            continue
+        if f.get("status") and not any(_status_filter_key(r, bu) in f["status"] for bu in units):
             continue
         due = _norm(r.get("dueDate"))
         if f["dueFrom"] and (not due or due < f["dueFrom"]):
@@ -134,11 +154,17 @@ def _status_key(reg: dict, bu: str) -> str:
     return s if s in STATUS_WORDS else "not_set"
 
 
+def _status_filter_key(reg: dict, bu: str) -> str:
+    """One unit's status as the Status filter names it (unitStatusKey in the web app)."""
+    key = _status_key(reg, bu)
+    return NOT_SET if key == "not_set" else key
+
+
 def build_entries(regs: list[dict], f: dict, group: str, unit_names: dict) -> list[dict]:
     entries = []
+    unit_names = with_generic(unit_names)
     for r in regs:
-        units = [bu for bu in (r.get("businessUnitIds") or []) if not f["bu"] or bu in f["bu"]]
-        for bu in units:
+        for bu in _units_in_scope(r, f["bu"]):
             key = _status_key(r, bu)
             if group != "all" and key != group:
                 continue
@@ -192,6 +218,8 @@ def filters_key(f: dict, group: str) -> str:
     """Which saved summary this view and row use (one per view and row)."""
     if not f.get("state"):  # v0.13.0: views without a State filter keep their saved summaries
         f = {k: v for k, v in f.items() if k != "state"}
+    if not f.get("status"):  # v0.16.0: the same for views without a Status filter
+        f = {k: v for k, v in f.items() if k != "status"}
     raw = json.dumps({"f": f, "g": group}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
 
@@ -274,10 +302,12 @@ def parse_output(data, kept: list[dict]) -> dict:
 
 def view_label(f: dict, unit_names: dict | None = None) -> str:
     """The filters in words, for the AI (Business Units by name, never by code)."""
-    unit_names = unit_names or {}
+    unit_names = with_generic(unit_names or {})
     parts = []
     if f["dueFrom"] or f["dueTo"]:
         parts.append(f"due {f['dueFrom'] or 'any time'} to {f['dueTo'] or 'any time'}")
+    if f.get("status"):
+        parts.append("status: " + ", ".join(status_label(None if v == NOT_SET else v) for v in f["status"]))
     for key, name in (("domain", "domain"), ("bu", "Business Unit"), ("country", "country"), ("region", "region"),
                       ("state", "state")):
         if f.get(key):
