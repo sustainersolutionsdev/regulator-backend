@@ -220,7 +220,7 @@ class AddRegulationRequest(BaseModel):
     states: Optional[list[str]] = None
     # v0.14.0 (task 12): the v0.12 single `country` / `region` texts are no
     # longer accepted (ignored if sent, like any unknown field).
-    business_unit_ids: list[str]
+    business_unit_ids: list[str]  # v0.16.0 (T068): [] = a Generic regulation (core/generic.py)
     notes: Optional[str] = ""
     documents: Optional[list[DocumentMetadata]] = []
     # v0.13.0 (task 11; T074, DL-16): Yes unless a caller says No; the form no
@@ -321,7 +321,10 @@ def add_regulation(
     locations, location_errors = from_request(payload_dict)
     payload_dict.update(locations)
 
-    errors = validate_regulation_payload(payload_dict) + location_errors
+    from core.generic import clean_unit_ids  # v0.16.0 (T068)
+    payload_dict["business_unit_ids"], unit_errors = clean_unit_ids(payload_dict["business_unit_ids"])
+
+    errors = validate_regulation_payload(payload_dict) + location_errors + unit_errors
     if errors:
         raise HTTPException(status_code=400, detail=errors)
 

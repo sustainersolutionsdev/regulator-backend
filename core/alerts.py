@@ -62,6 +62,7 @@ from urllib.parse import quote
 
 import requests
 
+from core.generic import GENERIC, GENERIC_NAME, GENERIC_UNITS_TEXT, is_generic, shown_unit, units_of, with_generic
 from core.locations import GETTERS as LOCATION_GETTERS, USA, joined, locations_of
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ def document_names(reg: dict, bu_labels: dict) -> list:
     "and N more". [] when there are none.
     """
     names = []
+    bu_labels = with_generic(bu_labels, GENERIC_NAME)
     for d in visible_documents(reg):
         name = _one_line(d.get("fileName") or "") or "Unnamed file"
         bu = d.get("buCode")
@@ -315,8 +317,9 @@ def render_alert(
             subject += f" — {len(changes)} details changed"
     subject = _one_line(subject)[:200]
 
-    units = list(reg.get("businessUnitIds") or [])
-    unit_names = [f"{bu_labels[bu]} ({bu})" if bu_labels.get(bu) else bu for bu in units]
+    generic = is_generic(reg)  # v0.16.0 (T068): one status, "Generic"
+    units = units_of(reg)
+    unit_names = [shown_unit(bu, bu_labels) for bu in units]
     doc_names = document_names(reg, bu_labels)  # v0.14.0 (task 5): names, not only a count
     places = locations_of(reg)  # v0.13.0: lists
     actor_role = ROLE_LABELS.get(actor.get("role"), "")
@@ -335,7 +338,7 @@ def render_alert(
     if places["states"] or USA in places["countries"]:
         fields.append(("State", joined(places["states"]), False))
     fields += [
-        ("Business units", ", ".join(unit_names) or "Not specified", False),
+        ("Business units", GENERIC_UNITS_TEXT if generic else ", ".join(unit_names), False),
         ("Documents", doc_names or "None", False),
         ("Notes", reg.get("notes") or "None", False),
     ]
@@ -351,6 +354,14 @@ def render_alert(
     link = regulation_link(app_base_url, reg.get("id", ""))
     settings_link = alert_settings_link(app_base_url)
     event = "added" if added else "updated"
+    status_heading = "Status" if generic else "Status by Business Unit"
+    # v0.16.0 (T068, brief G3): who a Generic regulation's emails go to.
+    if generic:
+        sent_to = (f"Sent to every User at {tenant_name}, the SMEs for this regulation's domain and the Admins, "
+                   f"with email alerts on, when a Generic regulation is {event}.")
+    else:
+        sent_to = (f"Sent to the people at {tenant_name} whose Business Units or domains include this regulation, "
+                   f"with email alerts on, when a regulation is {event}.")
 
     bu_html = "".join(
         f'<tr><td style="padding:8px 12px 8px 0;border-top:1px solid #E2E8F0;font-size:14px;color:{NAVY};'
@@ -387,7 +398,7 @@ def render_alert(
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{_field_rows(fields)}</table>
 </td></tr>
 <tr><td style="padding:24px 32px 0 32px;">
-<h2 style="margin:0 0 4px 0;font-size:16px;line-height:22px;color:{NAVY};">Status by Business Unit</h2>
+<h2 style="margin:0 0 4px 0;font-size:16px;line-height:22px;color:{NAVY};">{status_heading}</h2>
 <div style="font-size:13px;line-height:20px;color:#475569;padding-bottom:6px;">Set by people on the Dashboard, never by AI.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{bu_html}</table>
 </td></tr>
@@ -400,7 +411,7 @@ If the button doesn&rsquo;t work, open: <a href="{_e(link)}" style="color:{TEAL}
 </td></tr>
 <tr><td style="padding:20px 32px 28px 32px;">
 <div style="border-top:1px solid #E2E8F0;padding-top:16px;font-size:12px;line-height:18px;color:#64748B;">
-Sent to the people at {_e(tenant_name)} whose Business Units or domains include this regulation, with email alerts on, when a regulation is {event}. Regulator alerts are sent by email only.<br>
+{_e(sent_to)} Regulator alerts are sent by email only.<br>
 Don&rsquo;t want these emails? <a href="{_e(settings_link)}" style="color:{TEAL};">Turn off email alerts</a> in Regulator (you can turn them back on at any time).<br>
 This is an automated message &mdash; replies are not monitored.<br>
 Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
@@ -418,7 +429,7 @@ Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
         lines.append("")
     lines.append("Details:")
     lines += [f"- {k}: {'; '.join(v) if isinstance(v, list) else _one_line(v)}" for k, v, _ in fields]
-    lines += ["", "Status by Business Unit (set by people, never by AI):"]
+    lines += ["", f"{status_heading} (set by people, never by AI):"]
     lines += [
         f"- {shown}: {STATUS_META[status][0]}" + (f" - {_one_line(note)}" if note else "")
         for shown, status, note in unit_status
@@ -427,7 +438,7 @@ Record ID: <span style="font-family:{MONO};">{_e(record_id)}</span>
         "",
         f"View in Regulator: {link}",
         "",
-        f"Sent to the people at {tenant_name} whose Business Units or domains include this regulation, with email alerts on, when a regulation is {event}.",
+        sent_to,
         f"Turn off email alerts: {settings_link}",
         "This is an automated message - replies are not monitored.",
         f"Record ID: {record_id}",
@@ -596,8 +607,7 @@ def format_change_value(field: str, value, bu_labels: dict) -> str:
     if field == "dueDate":
         return format_due_date(value)
     if field == "businessUnitIds":
-        units = [f"{bu_labels[bu]} ({bu})" if bu_labels.get(bu) else str(bu) for bu in (value or [])]
-        return ", ".join(units) or "Not specified"
+        return ", ".join(shown_unit(bu, bu_labels) for bu in (value or [])) or GENERIC_UNITS_TEXT
     if field in LOCATION_GETTERS:
         return joined([_one_line(v) for v in (value if isinstance(value, list) else [value]) if _one_line(v)])
     text = _one_line(value)
@@ -788,8 +798,9 @@ def render_status_alert(reg: dict, *, bu_code: str, before, after, note: str, do
     """
     title = _one_line(reg.get("title"))
     name = _one_line(reg.get("abbreviatedTitle")) or title
-    unit = _one_line(bu_labels.get(bu_code) or bu_code)
-    unit_shown = f"{unit} ({bu_code})" if bu_labels.get(bu_code) else bu_code
+    generic = bu_code == GENERIC  # v0.16.0 (T068)
+    unit = _one_line(GENERIC_NAME if generic else bu_labels.get(bu_code) or bu_code)
+    unit_shown = _one_line(shown_unit(bu_code, bu_labels))
     subject = _one_line(f"[Regulator] Status changed: {name} — {unit}: {status_name(before)} → {status_name(after)}")[:200]
     actor_role = ROLE_LABELS.get(actor.get("role"), "")
     who = _one_line(actor.get("displayName") or actor.get("email") or "Someone")
@@ -797,7 +808,7 @@ def render_status_alert(reg: dict, *, bu_code: str, before, after, note: str, do
     note = (note or "").strip()
     docs = [_one_line(d) for d in (document_names_added or []) if _one_line(d)]
     fields = [
-        ("Business unit", unit_shown, False),
+        ("Business units", GENERIC_UNITS_TEXT, False) if generic else ("Business unit", unit_shown, False),
         ("Due date", format_due_date(reg.get("dueDate")), False),
         ("Domain", reg.get("domain") or "Not specified", False),
     ]
@@ -809,8 +820,9 @@ def render_status_alert(reg: dict, *, bu_code: str, before, after, note: str, do
     settings_link = alert_settings_link(app_base_url)
     record_id = reg.get("id", "")
     label = "Status changed"
-    footer = (f"Sent to the people at {tenant_name} who cover {unit} or this regulation's domain, "
-              f"with email alerts on. You are never sent your own changes.")
+    covers = (f"Sent to every User at {tenant_name}, the SMEs for this regulation's domain and the Admins" if generic
+              else f"Sent to the people at {tenant_name} who cover {unit} or this regulation's domain")
+    footer = f"{covers}, with email alerts on. You are never sent your own changes."
 
     html_body = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -884,7 +896,8 @@ def send_bu_status_alert(tenant_id: str, reg_id: str, actor_uid: str, bu_code: s
     """
     T072: emails the people who cover that unit (its Users, named or All),
     the SMEs whose domains include the regulation, and Admins; never the
-    person who changed it (DL-15 (6), DL-24 (2)). The note and documents
+    person who changed it (DL-15 (6), DL-24 (2)). v0.16.0 (T068, brief G3):
+    for Generic, every User in place of the unit's. The note and documents
     come from the activity entry saved with the change. Writes one Alerts
     Log entry. Never raises.
     """

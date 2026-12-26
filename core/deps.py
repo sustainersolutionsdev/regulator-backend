@@ -5,6 +5,7 @@ from core.config import GCP_PROJECT
 from typing import Optional
 
 from core.clients import db  # one shared client (core/clients.py)
+from core.generic import GENERIC
 logger = logging.getLogger(__name__)
 
 
@@ -70,7 +71,12 @@ def require_bu_write_access(bu_code: str, ctx: RequestContext) -> None:
     tenant; User is restricted to their assigned Business Unit(s).
     Raises an explicit 403 with a clear body - never a silent no-op -
     so the frontend can render FR-0.2's required on-screen error message.
+    v0.16.0 (T068, DL-15 (7)): Generic is everyone's, so any User may write
+    it. Callers then check that the regulation really is Generic
+    (core/regulation_routes._require_bu_on_regulation).
     """
+    if bu_code == GENERIC:
+        return
     if ctx.role in ("admin", "sme") or ctx.all_business_units:  # v0.15.0: a User with All
         return
     if bu_code not in ctx.business_unit_ids:

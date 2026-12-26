@@ -28,6 +28,12 @@ PATCH /regulations/{id}/bu-status/{bu_code}, gated by
 require_bu_write_access(), which is also the real Business Unit-scoped write
 that replaces the old /test-write endpoint.
 
+v0.16.0 (T068, DL-15 (7)): a regulation with no Business Unit is Generic
+(core/generic.py). Its one status is buStatuses["GENERIC"], set through the
+same endpoint with bu_code GENERIC by any User of the company. Changing a
+regulation between Generic and units clears the statuses that no longer
+apply; the activity history keeps them.
+
 Stored shape (Firestore, camelCase like every other field):
   buStatuses: {
     "<BU code>": {status, note, updatedAt, updatedBy, statusChangedAt}
@@ -63,6 +69,7 @@ from pydantic import BaseModel
 from core.activity import build_activity, make_entry
 from core.audit import write_with_audit
 from core.deps import RequestContext, get_current_context, require_admin_or_sme, require_bu_write_access
+from core.generic import GENERIC, clean_unit_ids, is_generic, plan_switch, switch_entries, units_of
 from core.locations import from_request, locations_of
 from core.storage import BUCKET_NAME, content_type_for, storage_client, upload_document
 
@@ -88,7 +95,7 @@ EDITABLE_FIELDS = {
     "notes": "notes",
     "add_to_roadmap_dashboard": "addToRoadmapDashboard",
 }
-REQUIRED_NOT_BLANK = {"title", "due_date", "domain", "business_unit_ids"}
+REQUIRED_NOT_BLANK = {"title", "due_date", "domain"}  # v0.16.0: no unit = Generic
 LOCATION_FIELDS = ("countries", "regions", "states")  # v0.14.0: no "country" / "region"
 
 
@@ -108,7 +115,12 @@ def _get_live_regulation(ctx: RequestContext, reg_id: str):
 
 
 def _require_bu_on_regulation(bu_code: str, reg: dict) -> None:
-    if bu_code not in (reg.get("businessUnitIds") or []):
+    if bu_code == GENERIC and not is_generic(reg):
+        raise HTTPException(
+            status_code=400,
+            detail="This regulation has Business Units, so it has no Generic status. Update a Business Unit's status instead.",
+        )
+    if bu_code not in units_of(reg):
         raise HTTPException(
             status_code=400,
             detail=f"This regulation is not tagged to Business Unit '{bu_code}'.",
@@ -205,6 +217,14 @@ def update_regulation(
         value = changes[field]
         if value is None or (isinstance(value, str) and not value.strip()) or value == []:
             errors.append(f"'{field}' cannot be blank")
+    switch = None
+    if "business_unit_ids" in changes:  # v0.16.0 (T068): [] makes it Generic
+        if changes["business_unit_ids"] is None:
+            errors.append("'business_unit_ids' cannot be null (send [] for a Generic regulation)")
+        else:
+            changes["business_unit_ids"], unit_errors = clean_unit_ids(changes["business_unit_ids"])
+            errors.extend(unit_errors)
+            switch = plan_switch(current, changes["business_unit_ids"])
     if changes.get("due_date") and not DATE_RE.match(changes["due_date"].strip()):
         errors.append("'due_date' must be YYYY-MM-DD")
     location_update = _location_update(changes, current, errors)
@@ -229,19 +249,35 @@ def update_regulation(
     update["lastUpdated"] = datetime.now(timezone.utc)
     update["lastUpdatedBy"] = ctx.uid
 
+    # v0.16.0 (T068, brief G4): between Generic and units, the statuses that no
+    # longer apply leave the record and stay in the activity history. Same
+    # transaction as the edit; the audit entry's "before" also holds them.
+    data, audit_after, also_set, statuses = update, None, [], dict(current.get("buStatuses") or {})
+    if switch and switch["codes"]:
+        data = {**update, "buStatuses": {code: firestore.DELETE_FIELD for code in switch["codes"]}}
+        audit_after = {**update, "statusesCleared": {"event": switch["event"], "codes": switch["codes"]}}
+        also_set = [
+            (reg_ref.collection("activity").document(), entry)
+            for entry in switch_entries(current, _entries(reg_ref), switch, actor_uid=ctx.uid,
+                                        actor_role=ctx.role, now=update["lastUpdated"])
+        ]
+        statuses = {}
+
     write_with_audit(
         tenant_id=ctx.tenant_id,
         doc_ref=reg_ref,
-        data=update,
+        data=data,
         actor_uid=ctx.uid,
         actor_role=ctx.role,
         action="update_regulation",
+        audit_after=audit_after,
+        also_set=also_set,
     )
     # T026 (FR-3.2, DL-9): email alert after the response: main-detail changes only;
     # "Add to Roadmap and Dashboard" No -> Yes sends the "New regulation" email.
     from core.alerts import schedule_regulation_updated_alert
     schedule_regulation_updated_alert(background_tasks, ctx.tenant_id, reg_id, ctx.uid, current, update)
-    return with_document_flags({"id": reg_id, **current, **update})
+    return with_document_flags({"id": reg_id, **current, **update, "buStatuses": statuses})
 
 
 @router.delete("/regulations/{reg_id}")
@@ -294,6 +330,8 @@ def update_bu_status(
     the Dashboard shows on screen (FR-0.2, FR-2.3).
     v0.15.0 (T072): a change of the status value emails the people who
     cover that unit or the regulation's domain, never the changer.
+    v0.16.0 (T068): bu_code GENERIC, on a regulation with no unit only; any
+    User of the company.
     """
     reg_ref, current = _get_live_regulation(ctx, reg_id)
     require_bu_write_access(bu_code, ctx)
@@ -516,9 +554,11 @@ def _people(ctx: RequestContext) -> dict:
 
 
 def _entries(reg_ref, bu_code: Optional[str] = None) -> list[dict]:
+    """v0.16.0 (T068): a unit's entries come with the Generic ones from before
+    it was tagged; Generic comes with everything (brief G4)."""
     query = reg_ref.collection("activity")
-    if bu_code is not None:
-        query = query.where("buCode", "==", bu_code)  # single-field filter: no composite index needed
+    if bu_code is not None and bu_code != GENERIC:
+        query = query.where("buCode", "in", [bu_code, GENERIC])  # single-field filter: no composite index needed
     return [{"id": d.id, **(d.to_dict() or {})} for d in query.stream()]
 
 

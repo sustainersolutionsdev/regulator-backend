@@ -62,9 +62,19 @@ def test_new_or_updated_regulation_email(person, expected):
     assert in_alert_scope(person, REG) is expected
 
 
-def test_regulation_with_no_unit_reaches_every_user():
-    assert in_alert_scope(USER_BU1, GENERIC)
-    assert not in_alert_scope(SME_BATT, GENERIC)  # SMEs still follow the domain
+# v0.16.0 (T068, brief G3; settles R4): a Generic regulation's emails go to
+# every User, the SMEs whose domains match, and the Admins.
+USER_NO_UNIT = {"id": "u3", "role": "user", "businessUnitIds": []}
+SME_CHEM = {"id": "s4", "role": "sme", "allDomains": False, "domains": ["chemicals"]}
+
+
+@pytest.mark.parametrize("person,expected", [
+    (ADMIN, True), (USER_BU1, True), (USER_ALL, True), (USER_NO_UNIT, True),
+    (SME_CHEM, True), (SME_ALL, True), (SME_LEGACY, True), (SME_BATT, False),
+])
+def test_generic_regulation_emails(person, expected):
+    assert in_alert_scope(person, GENERIC) is expected
+    assert in_status_alert_scope(person, GENERIC, "GENERIC") is expected
 
 
 @pytest.mark.parametrize("person,bu,expected", [
@@ -190,6 +200,7 @@ def test_write_access_for_a_user_with_all_units():
     require_bu_write_access("BU9", RequestContext("u", "t1", "user", [], all_business_units=True))
     require_bu_write_access("BU9", RequestContext("s", "t1", "sme", []))
     require_bu_write_access("BU1", RequestContext("u", "t1", "user", ["BU1"]))
+    require_bu_write_access("GENERIC", RequestContext("u", "t1", "user", ["BU1"]))  # v0.16.0 (T068, G2)
     with pytest.raises(HTTPException) as e:
         require_bu_write_access("BU2", RequestContext("u", "t1", "user", ["BU1"]))
     assert e.value.status_code == 403

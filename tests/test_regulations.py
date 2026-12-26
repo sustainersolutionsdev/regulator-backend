@@ -147,16 +147,16 @@ def test_missing_required_field_returns_422():
     assert resp.status_code == 422
 
 
-def test_empty_business_unit_list_returns_400():
-    """business_unit_ids=[] passes Pydantic (a valid, present list) but
-    fails validate_regulation_payload()'s emptiness check."""
+def test_missing_business_unit_list_returns_422():
+    """v0.16.0 (T068): [] is a Generic regulation (test_generic_regulations.py),
+    but leaving the field out is still refused, so a Generic regulation is
+    never made by accident."""
     headers = auth_header(*TENANT_A_ADMIN)
     payload = minimal_valid_payload()
-    payload["business_unit_ids"] = []
+    del payload["business_unit_ids"]
 
     resp = httpx.post(f"{BASE_URL}/regulations", json=payload, headers=headers, timeout=TIMEOUT)
-    assert resp.status_code == 400
-    assert "business_unit_ids" in str(resp.json()["detail"])
+    assert resp.status_code == 422
 
 
 def test_id_and_timestamps_are_server_generated_not_client_supplied():

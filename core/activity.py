@@ -26,10 +26,18 @@ from what each regulation already holds - the unit's current status / note
 (buStatuses: updatedBy, updatedAt) and each unit document (uploadedBy,
 uploadedAt) - marked "legacy", so the history is never blank.
 
+v0.16.0 (T068, brief G4): when a regulation changes between Generic and
+Business Units, the earlier statuses leave the record but not the history. A
+unit's history then also shows the Generic entries, and Generic's shows every
+unit's, each marked `earlier` with its own buCode. The entry that closes a
+status carries `event` (core/generic.py).
+
 The functions here are pure (no Firestore), so tests need no server.
 """
 from datetime import datetime, timezone
 from typing import Optional
+
+from core.generic import GENERIC, is_generic, units_of
 
 FORMER_USER = "Former user"
 
@@ -92,12 +100,16 @@ def build_activity(reg: dict, entries: list[dict], people: dict, uid: str,
     entries  stored activity entries, each with its `id`
     people   uid -> {displayName, email} for the caller's company
     """
-    units = list(reg.get("businessUnitIds") or [])
+    units = units_of(reg)
     if bu_code is not None:
         units = [u for u in units if u == bu_code]
     docs = {d["key"]: d for d in reg.get("documents") or []}
 
-    live = [dict(e) for e in entries if not e.get("removed") and e.get("buCode") in units]
+    def shown(code) -> bool:
+        """This view's units, and what the regulation was before a switch (G4)."""
+        return code in units or (bool(units) and bool(code) and (is_generic(reg) or code == GENERIC))
+
+    live = [dict(e) for e in entries if not e.get("removed") and shown(e.get("buCode"))]
     linked = {d.get("key") for e in live for d in e.get("documents") or []}
     with_status = {e["buCode"] for e in live if e.get("statusChanged") or e.get("note")}
 
@@ -113,7 +125,7 @@ def build_activity(reg: dict, entries: list[dict], people: dict, uid: str,
 
     # Unit documents uploaded before v0.7.0 (or from the Roadmap), not part of any entry.
     for key, d in docs.items():
-        if d.get("hidden") or key in linked or d.get("buCode") not in units:
+        if d.get("hidden") or key in linked or not shown(d.get("buCode")):
             continue
         out.append({
             "id": f"doc-{key}", "buCode": d["buCode"], "actorUid": d.get("uploadedBy"), "at": d.get("uploadedAt"),
@@ -140,6 +152,7 @@ def build_activity(reg: dict, entries: list[dict], people: dict, uid: str,
         e["actorName"] = person.get("displayName") or person.get("email") or FORMER_USER
         e["actorEmail"] = person.get("email") or ""
         e["canRemove"] = can_remove(e, uid)
+        e["earlier"] = e.get("buCode") not in units
         e.pop("actorRole", None)
     out.sort(key=lambda e: _when(e.get("at")), reverse=True)
     return out

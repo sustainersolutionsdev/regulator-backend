@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from core.generic import units_of, with_generic
 from core.insights import NOT_SET, STATUS_WORDS, _norm, _status_key, _text, scrub
 from core.locations import countries_of, regions_of
 
@@ -76,8 +77,8 @@ def _each(values: list[str]) -> list[str]:
 
 
 def _units_in_scope(reg: dict, bu_filter: list[str]) -> list[str]:
-    units = reg.get("businessUnitIds") or []
-    return [u for u in units if u in bu_filter] if bu_filter else list(units)
+    units = units_of(reg)  # v0.16.0 (T068): Generic counts as one unit
+    return [u for u in units if u in bu_filter] if bu_filter else units
 
 
 def quarter_of(due: str) -> str:
@@ -90,6 +91,7 @@ def quarter_of(due: str) -> str:
 
 def chart_data(regs: list[dict], f: dict, unit_names: dict) -> dict:
     """regs: already filtered (insights.filter_regulations)."""
+    unit_names = with_generic(unit_names)
     unit_rows = []  # (unit name, status key, quarter)
     for r in regs:
         q = quarter_of(r.get("dueDate"))
